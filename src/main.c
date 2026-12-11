@@ -1,3 +1,5 @@
+#include "camera/camera_parameters.h"
+
 #include <adwaita.h>
 
 static void
@@ -16,6 +18,21 @@ activate(GtkApplication *app,
 
     adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), toolbar);
     gtk_window_present(GTK_WINDOW(window));
+
+    GError *error = NULL;
+    if (!camera_parameters_load(&error)) {
+        g_warning("%s", error->message);
+        g_error_free(error);
+    }
+}
+
+static void
+on_shutdown(GApplication *app,
+            gpointer user_data)
+{
+    (void)app, (void)user_data;
+
+    camera_parameters_free();
 }
 
 int
@@ -24,6 +41,7 @@ main(int argc,
 {
     AdwApplication *app = adw_application_new("io.furios.Iris", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);
 
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     g_object_unref(app);
