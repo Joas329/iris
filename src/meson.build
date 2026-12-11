@@ -4,6 +4,7 @@
 
 executable('iris-camera',
   'main.c',
+  'viewfinder.c',
   'camera/camera.c',
   'camera/camera_parameters.c',
   include_directories: inc,
