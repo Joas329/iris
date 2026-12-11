@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Furi Labs
+# Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+
 executable('iris-camera',
   'main.c',
   'camera/camera.c',
