@@ -12,6 +12,7 @@ project('iris', 'c',
 gtk = dependency('gtk4')
 adw = dependency('libadwaita-1')
 camera2ndk = dependency('camera2ndk')
+m = meson.get_compiler('c').find_library('m', required: false)
 
 inc = include_directories('include')
 

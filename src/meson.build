@@ -5,10 +5,11 @@
 executable('iris-camera',
   'main.c',
   'viewfinder.c',
+  'viewfinder/preview.c',
   'camera/camera.c',
   'camera/camera_parameters.c',
   include_directories: inc,
-  dependencies: [gtk, adw, camera2ndk],
+  dependencies: [gtk, adw, camera2ndk, m],
   c_args: '-DG_LOG_DOMAIN="iris"',
   install: true,
 )
