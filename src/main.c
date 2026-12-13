@@ -35,6 +35,8 @@ int
 main(int argc,
      char **argv)
 {
+    g_setenv("GSK_RENDERER", "vulkan", FALSE);
+
     AdwApplication *app = adw_application_new("io.furios.Iris", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
 
