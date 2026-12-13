@@ -9,8 +9,46 @@
 
 #include "camera/camera_parameters.h"
 
+#include <camera2/camera2.h>
 #include <gtk/gtk.h>
 #include <stdbool.h>
+
+/* A preview frame from the open camera. */
+typedef struct camera_frame camera_frame_t;
+
+/**
+ * Called on the GTK main thread with every preview frame. The frame is in
+ * the sensor's orientation, the receiver rotates and mirrors it when drawing.
+ * The receiver owns the frame and gives it back with camera_frame_release().
+ *
+ * @param frame The frame
+ * @param rotation Clockwise rotation in degrees to show the frame upright
+ * @param mirror Whether to mirror the frame after rotating it
+ * @param user_data Data passed to camera_start_preview()
+ */
+typedef void (*camera_frame_func_t)(camera_frame_t *frame,
+                                    int rotation,
+                                    bool mirror,
+                                    void *user_data);
+
+/**
+ * Get a frame's image, a YUV_420_888 image that camera2_image_get_dmabuf()
+ * can describe.
+ *
+ * @param frame Frame
+ * @return The image, valid until the frame is released
+ */
+camera2_image_t *
+camera_frame_get_image(const camera_frame_t *frame);
+
+/**
+ * Give a frame back. Can be called from any thread, also after the camera
+ * has been closed.
+ *
+ * @param frame Frame from a camera_frame_func_t
+ */
+void
+camera_frame_release(camera_frame_t *frame);
 
 /**
  * Open a camera. The app has one camera open at a time: opening another
@@ -27,32 +65,36 @@ camera_open(const camera_info_t *info,
             GError **error);
 
 /**
- * Start showing the open camera's frames in a picture. Frames are converted
- * on the camera's threads and shown on the GTK main thread.
+ * Start the open camera's preview. Frames are handed to func on the GTK main
+ * thread, without being copied.
  *
- * @param picture Picture to show the frames in
+ * @param func Function to call with every frame
+ * @param user_data Data to pass to func
  * @param error Return location for an error, or NULL
  * @return true on success
  */
 bool
-camera_start_preview(GtkPicture *picture,
+camera_start_preview(camera_frame_func_t func,
+                     void *user_data,
                      GError **error);
 
 /**
  * Read the camera parameters, open the first back camera in its largest
  * aspect ratio and start its preview. Call once at startup.
  *
- * @param picture Picture to show the frames in
+ * @param func Function to call with every frame
+ * @param user_data Data to pass to func
  * @param error Return location for an error, or NULL
  * @return true on success
  */
 bool
-camera_start(GtkPicture *picture,
+camera_start(camera_frame_func_t func,
+             void *user_data,
              GError **error);
 
 /**
  * Stop the preview and close the open camera, if any. Call from the GTK
- * main thread.
+ * main thread. Frames still held stay valid until they are released.
  */
 void
 camera_close(void);

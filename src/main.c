@@ -4,7 +4,7 @@
  * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
  */
 
-#include "viewfinder.h"
+#include "viewfinder/viewfinder.h"
 
 #include <adwaita.h>
 

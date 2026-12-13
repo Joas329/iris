@@ -4,7 +4,7 @@
 
 executable('iris-camera',
   'main.c',
-  'viewfinder.c',
+  'viewfinder/viewfinder.c',
   'viewfinder/preview.c',
   'camera/camera.c',
   'camera/camera_parameters.c',

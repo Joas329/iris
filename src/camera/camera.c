@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Furi Labs
  * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
  */
- 
+
 #include "camera/camera.h"
 
 #include <camera2/camera2.h>
@@ -12,10 +12,13 @@
 #include <stdlib.h>
 
 #define PREVIEW_AREA (1440 * 1080)
+#define MAX_IMAGES 6
 
 struct camera {
     char *id;
-    GtkPicture *picture;
+    camera_frame_func_t frame_func;
+    void *user_data;
+    atomic_int refs;
 
     camera2_manager_t *manager;
     camera2_device_t *device;
@@ -41,10 +44,9 @@ struct camera {
 
 static struct camera *camera;
 
-struct frame {
+struct camera_frame {
     struct camera *camera;
-    GBytes *pixels;
-    int width, height, stride;
+    camera2_image_t *image;
 };
 
 static void
@@ -55,95 +57,48 @@ set_error(GError **error,
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: %s", what, camera2_status_to_string(status));
 }
 
-static uint8_t
-clamp_u8(int v)
+static void
+camera_unref(struct camera *c)
 {
-    return v < 0 ? 0 : v > 255 ? 255 : v;
+    if (atomic_fetch_sub(&c->refs, 1) != 1)
+        return;
+
+    camera2_image_reader_destroy(c->reader);
+    camera2_manager_destroy(c->manager);
+
+    g_mutex_clear(&c->lock);
+    g_cond_clear(&c->cond);
+    g_free(c->id);
+    g_free(c);
 }
 
-static struct frame *
-convert(struct camera *c,
-        const camera2_image_t *image)
+camera2_image_t *
+camera_frame_get_image(const camera_frame_t *frame)
 {
-    int32_t w, h, y_row, u_row, v_row, u_pixel, v_pixel;
-    uint8_t *y_data, *u_data, *v_data;
-    int y_len, u_len, v_len;
+    return frame->image;
+}
 
-    if (camera2_image_get_width(image, &w) != CAMERA2_OK ||
-        camera2_image_get_height(image, &h) != CAMERA2_OK ||
-        camera2_image_get_plane_row_stride(image, 0, &y_row) != CAMERA2_OK ||
-        camera2_image_get_plane_row_stride(image, 1, &u_row) != CAMERA2_OK ||
-        camera2_image_get_plane_row_stride(image, 2, &v_row) != CAMERA2_OK ||
-        camera2_image_get_plane_pixel_stride(image, 1, &u_pixel) != CAMERA2_OK ||
-        camera2_image_get_plane_pixel_stride(image, 2, &v_pixel) != CAMERA2_OK ||
-        camera2_image_get_plane_data(image, 0, &y_data, &y_len) != CAMERA2_OK ||
-        camera2_image_get_plane_data(image, 1, &u_data, &u_len) != CAMERA2_OK ||
-        camera2_image_get_plane_data(image, 2, &v_data, &v_len) != CAMERA2_OK)
-        return NULL;
-
-    bool swap = c->rotation == 90 || c->rotation == 270;
-    int out_w = swap ? h : w;
-    int out_h = swap ? w : h;
-    int stride = out_w * 3;
-    uint8_t *rgb = g_malloc((size_t)stride * out_h);
-
-    for (int y = 0; y < h; y++) {
-        const uint8_t *y_line = y_data + (size_t)y * y_row;
-        const uint8_t *u_line = u_data + (size_t)(y / 2) * u_row;
-        const uint8_t *v_line = v_data + (size_t)(y / 2) * v_row;
-
-        for (int x = 0; x < w; x++) {
-            int luma = y_line[x];
-            int u = u_line[(x / 2) * u_pixel] - 128;
-            int v = v_line[(x / 2) * v_pixel] - 128;
-
-            /* BT.601, in fixed point with 8 fractional bits. */
-            uint8_t r = clamp_u8(luma + ((359 * v) >> 8));
-            uint8_t g = clamp_u8(luma - ((88 * u + 183 * v) >> 8));
-            uint8_t b = clamp_u8(luma + ((454 * u) >> 8));
-
-            int dx, dy;
-            switch (c->rotation) {
-            case 90:  dx = h - 1 - y; dy = x;         break;
-            case 180: dx = w - 1 - x; dy = h - 1 - y; break;
-            case 270: dx = y;         dy = w - 1 - x; break;
-            default:  dx = x;         dy = y;         break;
-            }
-            if (c->mirror)
-                dx = out_w - 1 - dx;
-
-            uint8_t *p = rgb + (size_t)dy * stride + (size_t)dx * 3;
-            p[0] = r;
-            p[1] = g;
-            p[2] = b;
-        }
-    }
-
-    struct frame *f = g_new(struct frame, 1);
-    f->camera = c;
-    f->pixels = g_bytes_new_take(rgb, (size_t)stride * out_h);
-    f->width = out_w;
-    f->height = out_h;
-    f->stride = stride;
-    return f;
+void
+camera_frame_release(camera_frame_t *frame)
+{
+    camera2_image_destroy(frame->image);
+    camera_unref(frame->camera);
+    g_free(frame);
 }
 
 static gboolean
 show_frame(gpointer data)
 {
-    struct frame *f = data;
-    struct camera *c = f->camera;
+    camera_frame_t *frame = data;
+    struct camera *c = frame->camera;
 
-    if (!atomic_load(&c->stopping)) {
-        GdkTexture *texture = gdk_memory_texture_new(f->width, f->height, GDK_MEMORY_R8G8B8,
-                                                     f->pixels, f->stride);
-        gtk_picture_set_paintable(c->picture, GDK_PAINTABLE(texture));
-        g_object_unref(texture);
-    }
-
-    g_bytes_unref(f->pixels);
-    g_free(f);
     atomic_store(&c->pending, false);
+
+    if (atomic_load(&c->stopping))
+        camera_frame_release(frame);
+    else
+        c->frame_func(frame, c->rotation, c->mirror, c->user_data);
+
     return G_SOURCE_REMOVE;
 }
 
@@ -162,13 +117,11 @@ on_image_available(camera2_image_reader_t *reader,
         return;
     }
 
-    struct frame *f = convert(c, image);
-    camera2_image_destroy(image);
-
-    if (f)
-        g_idle_add(show_frame, f);
-    else
-        atomic_store(&c->pending, false);
+    camera_frame_t *frame = g_new(camera_frame_t, 1);
+    frame->camera = c;
+    frame->image = image;
+    atomic_fetch_add(&c->refs, 1);
+    g_idle_add(show_frame, frame);
 }
 
 static void
@@ -241,6 +194,7 @@ camera_open(const camera_info_t *info,
     c->rotation = info->orientation;
     c->mirror = info->front;
     pick_preview_size(c, ratio);
+    atomic_init(&c->refs, 1);
     g_mutex_init(&c->lock);
     g_cond_init(&c->cond);
     camera = c;
@@ -251,7 +205,8 @@ camera_open(const camera_info_t *info,
         goto fail;
     }
 
-    status = camera2_image_reader_new(c->width, c->height, CAMERA2_IMAGE_FORMAT_YUV_420_888, 4, &c->reader);
+    status = camera2_image_reader_new_with_usage(c->width, c->height, CAMERA2_IMAGE_FORMAT_YUV_420_888, CAMERA2_HARDWARE_BUFFER_USAGE_GPU_SAMPLED_IMAGE | CAMERA2_HARDWARE_BUFFER_USAGE_CPU_READ_RARELY, MAX_IMAGES, &c->reader);
+
     if (status != CAMERA2_OK) {
         set_error(error, "cannot create the image reader", status);
         goto fail;
@@ -284,7 +239,8 @@ fail:
 }
 
 bool
-camera_start_preview(GtkPicture *picture,
+camera_start_preview(camera_frame_func_t func,
+                     void *user_data,
                      GError **error)
 {
     struct camera *c = camera;
@@ -295,7 +251,8 @@ camera_start_preview(GtkPicture *picture,
         return false;
     }
 
-    c->picture = picture;
+    c->frame_func = func;
+    c->user_data = user_data;
 
     status = camera2_session_output_container_new(&c->outputs);
     if (status == CAMERA2_OK)
@@ -337,7 +294,8 @@ camera_start_preview(GtkPicture *picture,
 }
 
 bool
-camera_start(GtkPicture *picture,
+camera_start(camera_frame_func_t func,
+             void *user_data,
              GError **error)
 {
     if (!camera_parameters_load(error))
@@ -357,7 +315,7 @@ camera_start(GtkPicture *picture,
         }
     }
 
-    return camera_open(info, &info->ratios[0], error) && camera_start_preview(picture, error);
+    return camera_open(info, &info->ratios[0], error) && camera_start_preview(func, user_data, error);
 }
 
 void
@@ -394,13 +352,7 @@ camera_close(void)
     camera2_output_target_destroy(c->target);
     camera2_session_output_destroy(c->output);
     camera2_session_output_container_destroy(c->outputs);
-    camera2_image_reader_destroy(c->reader);
-    camera2_manager_destroy(c->manager);
 
-    g_mutex_clear(&c->lock);
-    g_cond_clear(&c->cond);
-    g_free(c->id);
-    g_free(c);
     camera = NULL;
+    camera_unref(c);
 }
-
