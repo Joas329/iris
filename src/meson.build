@@ -2,6 +2,13 @@
 # Copyright (C) 2026 Furi Labs
 # Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
 
+gnome = import('gnome')
+
+resources = gnome.compile_resources('iris-resources',
+  'iris.gresource.xml',
+  c_name: 'iris',
+)
+
 executable('iris-camera',
   'main.c',
   'viewfinder/viewfinder.c',
@@ -9,6 +16,7 @@ executable('iris-camera',
   'camera/camera.c',
   'camera/camera_parameters.c',
   'top_menu_bar/top_menu_bar.c',
+  resources,
   include_directories: inc,
   dependencies: [gtk, adw, camera2ndk, m],
   c_args: '-DG_LOG_DOMAIN="iris"',

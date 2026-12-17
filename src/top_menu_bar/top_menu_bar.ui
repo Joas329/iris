@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026 Furi Labs
+  Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+-->
+<interface>
+  <template class="TopMenuBar" parent="GtkBox">
+    <property name="orientation">vertical</property>
+    <property name="valign">start</property>
+    <child>
+      <object class="GtkRevealer" id="revealer">
+        <property name="transition-type">slide-down</property>
+        <property name="transition-duration">250</property>
+        <signal name="notify::child-revealed" handler="on_child_revealed"/>
+        <property name="child">
+          <object class="GtkBox" id="menu">
+            <property name="orientation">horizontal</property>
+            <property name="spacing">12</property>
+            <property name="height-request">55</property>
+            <property name="margin-start">7</property>
+            <property name="margin-end">7</property>
+            <property name="margin-top">7</property>
+            <style>
+              <class name="osd"/>
+              <class name="toolbar"/>
+            </style>
+          </object>
+        </property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkButton" id="notch">
+        <property name="halign">center</property>
+        <property name="margin-top">7</property>
+        <signal name="clicked" handler="on_notch_clicked"/>
+        <property name="child">
+          <object class="GtkImage">
+            <property name="icon-name">pan-down-symbolic</property>
+            <property name="pixel-size">30</property>
+          </object>
+        </property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
+  </template>
+</interface>
