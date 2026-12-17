@@ -16,6 +16,9 @@
 
 struct camera {
     char *id;
+    const camera_info_t *info;
+    const aspect_ratio_t *ratio;
+    const camera_size_t *photo_size;
     camera_frame_func_t frame_func;
     void *user_data;
     atomic_int refs;
@@ -191,6 +194,9 @@ camera_open(const camera_info_t *info,
 
     struct camera *c = g_new0(struct camera, 1);
     c->id = g_strdup(info->id);
+    c->info = info;
+    c->ratio = ratio;
+    c->photo_size = &ratio->photo_sizes[0];
     c->rotation = info->orientation;
     c->mirror = info->front;
     pick_preview_size(c, ratio);
@@ -291,6 +297,52 @@ camera_start_preview(camera_frame_func_t func,
     }
 
     return true;
+}
+
+const camera_info_t *
+camera_get_info(void)
+{
+    return camera ? camera->info : NULL;
+}
+
+const aspect_ratio_t *
+camera_get_ratio(void)
+{
+    return camera ? camera->ratio : NULL;
+}
+
+bool
+camera_set_ratio(const aspect_ratio_t *ratio,
+                 GError **error)
+{
+    struct camera *c = camera;
+
+    if (!c) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is open");
+        return false;
+    }
+
+    const camera_info_t *info = c->info;
+    camera_frame_func_t func = c->frame_func;
+    void *user_data = c->user_data;
+
+    return camera_open(info, ratio, error) && camera_start_preview(func, user_data, error);
+}
+
+const camera_size_t *
+camera_get_photo_size(void)
+{
+    return camera ? camera->photo_size : NULL;
+}
+
+void
+camera_set_photo_size(const camera_size_t *size)
+{
+    if (!camera)
+        return;
+
+    camera->photo_size = size;
+    g_debug("camera %s photo size %dx%d", camera->id, size->width, size->height);
 }
 
 bool

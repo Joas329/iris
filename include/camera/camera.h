@@ -79,6 +79,51 @@ camera_start_preview(camera_frame_func_t func,
                      GError **error);
 
 /**
+ * Get the open camera.
+ *
+ * @return The open camera's parameters, or NULL if none is open
+ */
+const camera_info_t *
+camera_get_info(void);
+
+/**
+ * Get the open camera's aspect ratio.
+ *
+ * @return One of the open camera's ratios, or NULL if none is open
+ */
+const aspect_ratio_t *
+camera_get_ratio(void);
+
+/**
+ * Switch the open camera to another aspect ratio. The camera is opened again
+ * and its preview goes on to the same function. The photo size goes back to
+ * the ratio's largest.
+ *
+ * @param ratio One of the open camera's aspect ratios
+ * @param error Return location for an error, or NULL
+ * @return true on success
+ */
+bool
+camera_set_ratio(const aspect_ratio_t *ratio,
+                 GError **error);
+
+/**
+ * Get the size photos will be taken at.
+ *
+ * @return One of the open ratio's photo sizes, or NULL if no camera is open
+ */
+const camera_size_t *
+camera_get_photo_size(void);
+
+/**
+ * Choose the size photos will be taken at.
+ *
+ * @param size One of the open ratio's photo sizes
+ */
+void
+camera_set_photo_size(const camera_size_t *size);
+
+/**
  * Read the camera parameters, open the first back camera in its largest
  * aspect ratio and start its preview. Call once at startup.
  *
