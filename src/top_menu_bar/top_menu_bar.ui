@@ -25,6 +25,13 @@
               <class name="osd"/>
               <class name="toolbar"/>
             </style>
+            <child>
+              <object class="AspectRatioMenu" id="ratio">
+                <property name="hexpand">true</property>
+                <property name="halign">center</property>
+                <property name="valign">center</property>
+              </object>
+            </child>
           </object>
         </property>
       </object>

@@ -5,12 +5,14 @@
  */
 
 #include "top_menu_bar/top_menu_bar.h"
+#include "top_menu_bar/aspect_ratio.h"
 
 struct top_menu_bar {
     GtkBox parent_instance;
     GtkRevealer *revealer;
-    GtkWidget *menu;
     GtkWidget *notch;
+    GtkWidget *menu;
+    AspectRatioMenu *ratio;
     GtkEventController *press;
 };
 
@@ -24,8 +26,22 @@ static void
 on_notch_clicked(GtkButton *notch,
                  TopMenuBar *self)
 {
+    aspect_ratio_menu_fill(self->ratio);
+
     gtk_widget_set_visible(GTK_WIDGET(notch), FALSE);
     gtk_revealer_set_reveal_child(self->revealer, TRUE);
+}
+
+static int
+popup_offset(GtkWidget *widget,
+             GtkWidget *menu)
+{
+    graphene_point_t bottom;
+
+    if (!gtk_widget_compute_point(menu, widget, &GRAPHENE_POINT_INIT(0, gtk_widget_get_height(menu)), &bottom))
+        return 0;
+
+    return (int)bottom.y - gtk_widget_get_height(widget) + 7;
 }
 
 static void
@@ -34,6 +50,9 @@ on_child_revealed(GtkRevealer *revealer,
                   TopMenuBar *self)
 {
     (void)pspec;
+
+    if (gtk_revealer_get_child_revealed(revealer))
+        aspect_ratio_menu_set_popup_offset(self->ratio, popup_offset(GTK_WIDGET(self->ratio), self->menu));
 
     if (!gtk_revealer_get_child_revealed(revealer) && !gtk_revealer_get_reveal_child(revealer))
         gtk_widget_set_visible(self->notch, TRUE);
@@ -52,6 +71,10 @@ on_window_pressed(GtkGestureClick *gesture,
     graphene_point_t point;
 
     if (!gtk_revealer_get_reveal_child(self->revealer))
+        return;
+
+    GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(gesture));
+    if (gdk_event_get_surface(event) != gtk_native_get_surface(GTK_NATIVE(window)))
         return;
 
     if (gtk_widget_compute_point(window, revealer, &GRAPHENE_POINT_INIT(x, y), &point) &&
@@ -104,10 +127,13 @@ top_menu_bar_class_init(TopMenuBarClass *klass)
     widget_class->root = top_menu_bar_root;
     widget_class->unroot = top_menu_bar_unroot;
 
+    g_type_ensure(ASPECT_RATIO_MENU_TYPE);
+
     gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/top_menu_bar/top_menu_bar.ui");
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, revealer);
-    gtk_widget_class_bind_template_child(widget_class, TopMenuBar, menu);
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, notch);
+    gtk_widget_class_bind_template_child(widget_class, TopMenuBar, menu);
+    gtk_widget_class_bind_template_child(widget_class, TopMenuBar, ratio);
     gtk_widget_class_bind_template_callback(widget_class, on_notch_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_child_revealed);
 }
