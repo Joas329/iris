@@ -30,6 +30,14 @@
                 <property name="hexpand">true</property>
                 <property name="halign">center</property>
                 <property name="valign">center</property>
+                <signal name="changed" handler="on_ratio_changed"/>
+              </object>
+            </child>
+            <child>
+              <object class="ResolutionMenu" id="resolution">
+                <property name="hexpand">true</property>
+                <property name="halign">center</property>
+                <property name="valign">center</property>
               </object>
             </child>
           </object>

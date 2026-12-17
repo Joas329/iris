@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026 Furi Labs
+  Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+-->
+<interface>
+  <template class="ResolutionMenu" parent="GtkWidget">
+    <child>
+      <object class="GtkDropDown" id="dropdown">
+        <property name="tooltip-text">Resolution</property>
+        <signal name="notify::selected" handler="on_selected"/>
+      </object>
+    </child>
+  </template>
+</interface>
+

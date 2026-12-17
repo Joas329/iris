@@ -6,6 +6,7 @@
 
 #include "top_menu_bar/top_menu_bar.h"
 #include "top_menu_bar/aspect_ratio.h"
+#include "top_menu_bar/resolution.h"
 
 struct top_menu_bar {
     GtkBox parent_instance;
@@ -13,6 +14,7 @@ struct top_menu_bar {
     GtkWidget *notch;
     GtkWidget *menu;
     AspectRatioMenu *ratio;
+    ResolutionMenu *resolution;
     GtkEventController *press;
 };
 
@@ -23,10 +25,20 @@ typedef struct {
 G_DEFINE_FINAL_TYPE(TopMenuBar, top_menu_bar, GTK_TYPE_BOX)
 
 static void
+on_ratio_changed(AspectRatioMenu *ratio,
+                 TopMenuBar *self)
+{
+    (void)ratio;
+
+    resolution_menu_fill(self->resolution);
+}
+
+static void
 on_notch_clicked(GtkButton *notch,
                  TopMenuBar *self)
 {
     aspect_ratio_menu_fill(self->ratio);
+    resolution_menu_fill(self->resolution);
 
     gtk_widget_set_visible(GTK_WIDGET(notch), FALSE);
     gtk_revealer_set_reveal_child(self->revealer, TRUE);
@@ -51,8 +63,10 @@ on_child_revealed(GtkRevealer *revealer,
 {
     (void)pspec;
 
-    if (gtk_revealer_get_child_revealed(revealer))
+    if (gtk_revealer_get_child_revealed(revealer)) {
         aspect_ratio_menu_set_popup_offset(self->ratio, popup_offset(GTK_WIDGET(self->ratio), self->menu));
+        resolution_menu_set_popup_offset(self->resolution, popup_offset(GTK_WIDGET(self->resolution), self->menu));
+    }
 
     if (!gtk_revealer_get_child_revealed(revealer) && !gtk_revealer_get_reveal_child(revealer))
         gtk_widget_set_visible(self->notch, TRUE);
@@ -128,14 +142,17 @@ top_menu_bar_class_init(TopMenuBarClass *klass)
     widget_class->unroot = top_menu_bar_unroot;
 
     g_type_ensure(ASPECT_RATIO_MENU_TYPE);
+    g_type_ensure(RESOLUTION_MENU_TYPE);
 
     gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/top_menu_bar/top_menu_bar.ui");
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, revealer);
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, notch);
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, menu);
     gtk_widget_class_bind_template_child(widget_class, TopMenuBar, ratio);
+    gtk_widget_class_bind_template_child(widget_class, TopMenuBar, resolution);
     gtk_widget_class_bind_template_callback(widget_class, on_notch_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_child_revealed);
+    gtk_widget_class_bind_template_callback(widget_class, on_ratio_changed);
 }
 
 static void

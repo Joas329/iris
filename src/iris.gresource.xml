@@ -8,5 +8,6 @@
   <gresource prefix="/io/furios/Iris">
     <file preprocess="xml-stripblanks">top_menu_bar/top_menu_bar.ui</file>
     <file preprocess="xml-stripblanks">top_menu_bar/aspect_ratio.ui</file>
+    <file preprocess="xml-stripblanks">top_menu_bar/resolution.ui</file>
   </gresource>
 </gresources>
