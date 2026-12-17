@@ -4,6 +4,7 @@
  * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
  */
 
+#include "top_menu_bar/top_menu_bar.h"
 #include "viewfinder/viewfinder.h"
 
 #include <adwaita.h>
@@ -20,14 +21,9 @@ activate(GtkApplication *app,
 
     GtkWidget *overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), viewfinder_new());
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), top_menu_bar_new());
 
-    GtkWidget *toolbar = adw_toolbar_view_new();
-    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), adw_header_bar_new());
-    adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(toolbar), ADW_TOOLBAR_FLAT);
-    adw_toolbar_view_set_extend_content_to_top_edge(ADW_TOOLBAR_VIEW(toolbar), TRUE);
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), overlay);
-
-    adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), toolbar);
+    adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), overlay);
     gtk_window_present(GTK_WINDOW(window));
 }
 
