@@ -10,9 +10,26 @@
     <property name="valign">end</property>
     <property name="margin-bottom">24</property>
     <child>
-      <object class="Shutter">
+      <object class="GtkCenterBox">
         <property name="hexpand">true</property>
-        <property name="halign">center</property>
+        <property name="center-widget">
+          <object class="Shutter"/>
+        </property>
+        <property name="end-widget">
+          <object class="GtkButton">
+            <property name="valign">center</property>
+            <property name="width-request">52</property>
+            <property name="height-request">52</property>
+            <property name="margin-end">45</property>
+            <property name="icon-name">media-playlist-repeat-symbolic</property>
+            <property name="tooltip-text">Switch camera</property>
+            <signal name="clicked" handler="on_flip_clicked"/>
+            <style>
+              <class name="circular"/>
+              <class name="osd"/>
+            </style>
+          </object>
+        </property>
       </object>
     </child>
   </template>

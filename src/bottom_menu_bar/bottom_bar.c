@@ -6,6 +6,7 @@
 
 #include "bottom_menu_bar/bottom_bar.h"
 #include "bottom_menu_bar/shutter.h"
+#include "camera/camera.h"
 
 struct bottom_bar {
     GtkBox parent_instance;
@@ -16,6 +17,19 @@ typedef struct {
 } BottomBarClass;
 
 G_DEFINE_FINAL_TYPE(BottomBar, bottom_bar, GTK_TYPE_BOX)
+
+static void
+on_flip_clicked(GtkButton *button,
+                BottomBar *self)
+{
+    (void)button, (void)self;
+    GError *error = NULL;
+
+    if (!camera_flip(&error)) {
+        g_warning("%s", error->message);
+        g_error_free(error);
+    }
+}
 
 static void
 bottom_bar_dispose(GObject *object)
@@ -35,6 +49,7 @@ bottom_bar_class_init(BottomBarClass *klass)
     g_type_ensure(SHUTTER_TYPE);
 
     gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/bottom_menu_bar/bottom_bar.ui");
+    gtk_widget_class_bind_template_callback(widget_class, on_flip_clicked);
 }
 
 static void

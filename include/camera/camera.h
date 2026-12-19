@@ -107,6 +107,16 @@ const aspect_ratio_t *
 camera_get_ratio(void);
 
 /**
+ * Switch to the first camera facing the other way:
+ * It opens in its largest aspect ratio and its preview goes on to the same function.
+ *
+ * @param error Return location for an error, or NULL
+ * @return true on success
+ */
+bool
+camera_flip(GError **error);
+
+/**
  * Switch the open camera to another aspect ratio. The camera is opened again
  * and its preview goes on to the same function. The photo size goes back to
  * the ratio's largest.

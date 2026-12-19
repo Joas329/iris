@@ -437,6 +437,36 @@ camera_get_ratio(void)
 }
 
 bool
+camera_flip(GError **error)
+{
+    struct camera *c = camera;
+
+    if (!c) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is open");
+        return false;
+    }
+
+    const camera_info_t *info = NULL;
+    for (size_t i = 0; i < camera_parameters_count(); i++) {
+        const camera_info_t *other = camera_parameters_get(i);
+        if (other->front != c->info->front) {
+            info = other;
+            break;
+        }
+    }
+
+    if (!info) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "no camera faces the other way");
+        return false;
+    }
+
+    camera_frame_func_t func = c->frame_func;
+    void *user_data = c->user_data;
+
+    return camera_open(info, &info->ratios[0], error) && camera_start_preview(func, user_data, error);
+}
+
+bool
 camera_set_ratio(const aspect_ratio_t *ratio,
                  GError **error)
 {
