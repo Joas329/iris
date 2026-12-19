@@ -32,6 +32,18 @@ typedef void (*camera_frame_func_t)(camera_frame_t *frame,
                                     void *user_data);
 
 /**
+ * Called on the GTK main thread with a photo from camera_take_photo().
+ *
+ * @param jpeg The photo as a JPEG file, or NULL if it could not be taken;
+ *             valid during the call, take a reference to keep it
+ * @param error Why there is no photo, or NULL
+ * @param user_data Data passed to camera_take_photo()
+ */
+typedef void (*camera_photo_func_t)(GBytes *jpeg,
+                                    const GError *error,
+                                    void *user_data);
+
+/**
  * Get a frame's image, a YUV_420_888 image that camera2_image_get_dmabuf()
  * can describe.
  *
@@ -122,6 +134,21 @@ camera_get_photo_size(void);
  */
 void
 camera_set_photo_size(const camera_size_t *size);
+
+/**
+ * Take a photo at the chosen size while the preview keeps running. One
+ * photo at a time: func is called exactly once, with the photo or an error,
+ * before another can be taken.
+ *
+ * @param func Function to call with the photo
+ * @param user_data Data to pass to func
+ * @param error Return location for an error, or NULL
+ * @return true if the photo is on its way
+ */
+bool
+camera_take_photo(camera_photo_func_t func,
+                  void *user_data,
+                  GError **error);
 
 /**
  * Read the camera parameters, open the first back camera in its largest

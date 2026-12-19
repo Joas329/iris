@@ -13,6 +13,8 @@
 
 #define PREVIEW_AREA (1440 * 1080)
 #define MAX_IMAGES 6
+#define MAX_PHOTOS 2
+#define JPEG_QUALITY 95
 
 struct camera {
     char *id;
@@ -33,6 +35,15 @@ struct camera {
     camera2_output_target_t *target;
     camera2_request_t *request;
 
+    camera2_image_reader_t *photo_reader;
+    camera2_window_t *photo_window;
+    camera2_session_output_t *photo_output;
+    camera2_output_target_t *photo_target;
+    camera2_request_t *photo_request;
+    camera_photo_func_t photo_func;
+    void *photo_user_data;
+    atomic_bool taking;
+
     int32_t width, height;
     int rotation;
     bool mirror;
@@ -52,6 +63,12 @@ struct camera_frame {
     camera2_image_t *image;
 };
 
+struct photo {
+    struct camera *camera;
+    GBytes *jpeg;
+    GError *error;
+};
+
 static void
 set_error(GError **error,
           const char *what,
@@ -67,6 +84,7 @@ camera_unref(struct camera *c)
         return;
 
     camera2_image_reader_destroy(c->reader);
+    camera2_image_reader_destroy(c->photo_reader);
     camera2_manager_destroy(c->manager);
 
     g_mutex_clear(&c->lock);
@@ -125,6 +143,79 @@ on_image_available(camera2_image_reader_t *reader,
     frame->image = image;
     atomic_fetch_add(&c->refs, 1);
     g_idle_add(show_frame, frame);
+}
+
+static gboolean
+deliver_photo(gpointer data)
+{
+    struct photo *photo = data;
+    struct camera *c = photo->camera;
+
+    c->photo_func(photo->jpeg, photo->error, c->photo_user_data);
+
+    if (photo->jpeg)
+        g_bytes_unref(photo->jpeg);
+    if (photo->error)
+        g_error_free(photo->error);
+    camera_unref(c);
+    g_free(photo);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+queue_photo(struct camera *c,
+            GBytes *jpeg,
+            GError *error)
+{
+    struct photo *photo = g_new(struct photo, 1);
+    photo->camera = c;
+    photo->jpeg = jpeg;
+    photo->error = error;
+    atomic_fetch_add(&c->refs, 1);
+    g_idle_add(deliver_photo, photo);
+}
+
+static void
+on_photo_available(camera2_image_reader_t *reader,
+                   void *user_data)
+{
+    struct camera *c = user_data;
+    camera2_image_t *image = NULL;
+    GBytes *jpeg = NULL;
+    uint8_t *data;
+    int length;
+
+    if (camera2_image_reader_acquire_next_image(reader, &image) != CAMERA2_OK)
+        return;
+
+
+    if (camera2_image_get_plane_data(image, 0, &data, &length) == CAMERA2_OK)
+        jpeg = g_bytes_new(data, length);
+    camera2_image_destroy(image);
+
+    if (!atomic_exchange(&c->taking, false)) {
+        if (jpeg)
+            g_bytes_unref(jpeg);
+        return;
+    }
+
+    if (jpeg)
+        queue_photo(c, jpeg, NULL);
+    else
+        queue_photo(c, NULL, g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "cannot read the photo"));
+}
+
+static void
+on_photo_failed(camera2_session_t *session,
+                camera2_request_t *request,
+                const camera2_capture_failure_t *failure,
+                void *user_data)
+{
+    (void)session, (void)request;
+    struct camera *c = user_data;
+
+    if (atomic_exchange(&c->taking, false))
+        queue_photo(c, NULL, g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "the photo failed, reason %d", failure->reason));
 }
 
 static void
@@ -260,11 +351,28 @@ camera_start_preview(camera_frame_func_t func,
     c->frame_func = func;
     c->user_data = user_data;
 
+    status = camera2_image_reader_new(c->photo_size->width, c->photo_size->height, CAMERA2_IMAGE_FORMAT_JPEG, MAX_PHOTOS, &c->photo_reader);
+    if (status != CAMERA2_OK) {
+        set_error(error, "cannot create the photo reader", status);
+        return false;
+    }
+
+    camera2_image_listener_t photo_listener = {
+        .user_data = c,
+        .on_image_available = on_photo_available,
+    };
+    camera2_image_reader_set_image_listener(c->photo_reader, &photo_listener);
+    camera2_image_reader_get_window(c->photo_reader, &c->photo_window);
+
     status = camera2_session_output_container_new(&c->outputs);
     if (status == CAMERA2_OK)
         status = camera2_session_output_new(c->window, &c->output);
     if (status == CAMERA2_OK)
         status = camera2_session_output_container_add(c->outputs, c->output);
+    if (status == CAMERA2_OK)
+        status = camera2_session_output_new(c->photo_window, &c->photo_output);
+    if (status == CAMERA2_OK)
+        status = camera2_session_output_container_add(c->outputs, c->photo_output);
     if (status != CAMERA2_OK) {
         set_error(error, "cannot set up the outputs", status);
         return false;
@@ -287,6 +395,23 @@ camera_start_preview(camera_frame_func_t func,
         status = camera2_request_add_target(c->request, c->target);
     if (status != CAMERA2_OK) {
         set_error(error, "cannot create the preview request", status);
+        return false;
+    }
+
+    uint8_t quality = JPEG_QUALITY;
+    int32_t orientation = c->rotation;
+
+    status = camera2_device_create_capture_request(c->device, CAMERA2_TEMPLATE_STILL_CAPTURE, &c->photo_request);
+    if (status == CAMERA2_OK)
+        status = camera2_output_target_new(c->photo_window, &c->photo_target);
+    if (status == CAMERA2_OK)
+        status = camera2_request_add_target(c->photo_request, c->photo_target);
+    if (status == CAMERA2_OK)
+        status = camera2_request_set_entry_u8(c->photo_request, CAMERA2_JPEG_QUALITY, 1, &quality);
+    if (status == CAMERA2_OK)
+        status = camera2_request_set_entry_i32(c->photo_request, CAMERA2_JPEG_ORIENTATION, 1, &orientation);
+    if (status != CAMERA2_OK) {
+        set_error(error, "cannot create the photo request", status);
         return false;
     }
 
@@ -346,6 +471,42 @@ camera_set_photo_size(const camera_size_t *size)
 }
 
 bool
+camera_take_photo(camera_photo_func_t func,
+                  void *user_data,
+                  GError **error)
+{
+    struct camera *c = camera;
+
+    if (!c || !c->session) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is running");
+        return false;
+    }
+
+    if (atomic_exchange(&c->taking, true)) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY, "a photo is already being taken");
+        return false;
+    }
+
+    c->photo_func = func;
+    c->photo_user_data = user_data;
+
+    camera2_capture_listener_t listener = {
+        .user_data = c,
+        .on_failed = on_photo_failed,
+    };
+
+    camera2_status_t status = camera2_session_capture(c->session, &listener, 1, &c->photo_request, NULL);
+
+    if (status != CAMERA2_OK) {
+        atomic_store(&c->taking, false);
+        set_error(error, "cannot take the photo", status);
+        return false;
+    }
+
+    return true;
+}
+
+bool
 camera_start(camera_frame_func_t func,
              void *user_data,
              GError **error)
@@ -396,13 +557,24 @@ camera_close(void)
         camera2_device_close(c->device);
     if (c->reader)
         camera2_image_reader_set_image_listener(c->reader, NULL);
+    if (c->photo_reader)
+        camera2_image_reader_set_image_listener(c->photo_reader, NULL);
 
     while (atomic_load(&c->pending))
         g_main_context_iteration(NULL, TRUE);
 
+    if (atomic_exchange(&c->taking, false)) {
+        GError *closed = g_error_new(G_IO_ERROR, G_IO_ERROR_CANCELLED, "the camera closed before the photo was taken");
+        c->photo_func(NULL, closed, c->photo_user_data);
+        g_error_free(closed);
+    }
+
     camera2_request_destroy(c->request);
     camera2_output_target_destroy(c->target);
     camera2_session_output_destroy(c->output);
+    camera2_request_destroy(c->photo_request);
+    camera2_output_target_destroy(c->photo_target);
+    camera2_session_output_destroy(c->photo_output);
     camera2_session_output_container_destroy(c->outputs);
 
     camera = NULL;
