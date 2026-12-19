@@ -31,7 +31,11 @@ on_selected(GtkDropDown *dropdown,
     if (self->filling || !ratio || selected >= ratio->photo_count)
         return;
 
-    camera_set_photo_size(&ratio->photo_sizes[selected]);
+    GError *error = NULL;
+    if (!camera_set_photo_size(&ratio->photo_sizes[selected], &error)) {
+        g_warning("%s", error->message);
+        g_error_free(error);
+    }
 }
 
 void

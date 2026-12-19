@@ -460,14 +460,29 @@ camera_get_photo_size(void)
     return camera ? camera->photo_size : NULL;
 }
 
-void
-camera_set_photo_size(const camera_size_t *size)
+bool
+camera_set_photo_size(const camera_size_t *size,
+                      GError **error)
 {
-    if (!camera)
-        return;
+    struct camera *c = camera;
+
+    if (!c) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is open");
+        return false;
+    }
+
+    const camera_info_t *info = c->info;
+    const aspect_ratio_t *ratio = c->ratio;
+    camera_frame_func_t func = c->frame_func;
+    void *user_data = c->user_data;
+
+    if (!camera_open(info, ratio, error))
+        return false;
 
     camera->photo_size = size;
     g_debug("camera %s photo size %dx%d", camera->id, size->width, size->height);
+
+    return camera_start_preview(func, user_data, error);
 }
 
 bool

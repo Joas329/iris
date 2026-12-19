@@ -128,12 +128,16 @@ const camera_size_t *
 camera_get_photo_size(void);
 
 /**
- * Choose the size photos will be taken at.
+ * Choose the size photos will be taken at. The camera is opened again and
+ * its preview goes on to the same function.
  *
  * @param size One of the open ratio's photo sizes
+ * @param error Return location for an error, or NULL
+ * @return true on success
  */
-void
-camera_set_photo_size(const camera_size_t *size);
+bool
+camera_set_photo_size(const camera_size_t *size,
+                      GError **error);
 
 /**
  * Take a photo at the chosen size while the preview keeps running. One
