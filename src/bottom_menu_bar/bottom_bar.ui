@@ -9,5 +9,11 @@
     <property name="orientation">horizontal</property>
     <property name="valign">end</property>
     <property name="margin-bottom">24</property>
+    <child>
+      <object class="Shutter">
+        <property name="hexpand">true</property>
+        <property name="halign">center</property>
+      </object>
+    </child>
   </template>
 </interface>

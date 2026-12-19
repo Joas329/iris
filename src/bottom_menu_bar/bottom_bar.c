@@ -5,6 +5,7 @@
  */
 
 #include "bottom_menu_bar/bottom_bar.h"
+#include "bottom_menu_bar/shutter.h"
 
 struct bottom_bar {
     GtkBox parent_instance;
@@ -30,6 +31,8 @@ bottom_bar_class_init(BottomBarClass *klass)
     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
 
     object_class->dispose = bottom_bar_dispose;
+
+    g_type_ensure(SHUTTER_TYPE);
 
     gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/bottom_menu_bar/bottom_bar.ui");
 }
