@@ -9,5 +9,6 @@
     <file preprocess="xml-stripblanks">top_menu_bar/top_menu_bar.ui</file>
     <file preprocess="xml-stripblanks">top_menu_bar/aspect_ratio.ui</file>
     <file preprocess="xml-stripblanks">top_menu_bar/resolution.ui</file>
+    <file preprocess="xml-stripblanks">bottom_menu_bar/bottom_bar.ui</file>
   </gresource>
 </gresources>

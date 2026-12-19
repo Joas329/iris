@@ -4,6 +4,7 @@
  * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
  */
 
+#include "bottom_menu_bar/bottom_bar.h"
 #include "top_menu_bar/top_menu_bar.h"
 #include "viewfinder/viewfinder.h"
 
@@ -22,6 +23,7 @@ activate(GtkApplication *app,
     GtkWidget *overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), viewfinder_new());
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), top_menu_bar_new());
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), bottom_bar_new());
 
     adw_application_window_set_content(ADW_APPLICATION_WINDOW(window), overlay);
     gtk_window_present(GTK_WINDOW(window));

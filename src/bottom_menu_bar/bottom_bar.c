@@ -1,0 +1,47 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Furi Labs
+ * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+ */
+
+#include "bottom_menu_bar/bottom_bar.h"
+
+struct bottom_bar {
+    GtkBox parent_instance;
+};
+
+typedef struct {
+    GtkBoxClass parent_class;
+} BottomBarClass;
+
+G_DEFINE_FINAL_TYPE(BottomBar, bottom_bar, GTK_TYPE_BOX)
+
+static void
+bottom_bar_dispose(GObject *object)
+{
+    gtk_widget_dispose_template(GTK_WIDGET(object), BOTTOM_BAR_TYPE);
+    G_OBJECT_CLASS(bottom_bar_parent_class)->dispose(object);
+}
+
+static void
+bottom_bar_class_init(BottomBarClass *klass)
+{
+    GObjectClass *object_class = G_OBJECT_CLASS(klass);
+    GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+
+    object_class->dispose = bottom_bar_dispose;
+
+    gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/bottom_menu_bar/bottom_bar.ui");
+}
+
+static void
+bottom_bar_init(BottomBar *self)
+{
+    gtk_widget_init_template(GTK_WIDGET(self));
+}
+
+GtkWidget *
+bottom_bar_new(void)
+{
+    return g_object_new(BOTTOM_BAR_TYPE, NULL);
+}

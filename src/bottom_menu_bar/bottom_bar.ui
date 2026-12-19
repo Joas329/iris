@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026 Furi Labs
+  Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+-->
+<interface>
+  <template class="BottomBar" parent="GtkBox">
+    <property name="orientation">horizontal</property>
+    <property name="valign">end</property>
+    <property name="margin-bottom">24</property>
+  </template>
+</interface>
