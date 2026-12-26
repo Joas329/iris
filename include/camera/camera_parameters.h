@@ -28,6 +28,13 @@ typedef struct camera_fps_range {
     int32_t max;
 } camera_fps_range_t;
 
+typedef struct camera_video_profile {
+    int32_t width;
+    int32_t height;
+    int32_t bit_rate;
+    int32_t frame_rate;
+} camera_video_profile_t;
+
 typedef struct aspect_ratio {
     int32_t width;
     int32_t height;
@@ -47,13 +54,16 @@ typedef struct camera_info {
     aspect_ratio_t *ratios;
     size_t fps_count;
     camera_fps_range_t *fps_ranges;
+    size_t profile_count;
+    camera_video_profile_t *profiles;
 } camera_info_t;
 
 /**
  * Read every camera's characteristics: its photo, preview and video sizes
  * sorted by aspect ratio, and the frame rates it can run at. Video sizes are
  * the ones the camera streams at 24 fps or more; whether the encoder takes
- * one is only known when recording starts. Call once at startup.
+ * one is only known when recording starts. The vendor's H.264 recording
+ * profiles are read too, if the device lists them. Call once at startup.
  *
  * @param error Return location for an error, or NULL
  * @return true on success

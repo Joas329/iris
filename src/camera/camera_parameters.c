@@ -10,6 +10,7 @@
 
 #include <gio/gio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const camera_size_t common_ratios[] = {
     { 1, 1 }, { 5, 4 }, { 4, 3 }, { 3, 2 }, { 16, 9 }, { 2, 1 }, { 20, 9 }, { 21, 9 },
@@ -223,6 +224,25 @@ read_fps_ranges(camera_info_t *info,
 }
 
 static void
+read_profiles(camera_info_t *info)
+{
+    camera2_video_profile_list_t *list = NULL;
+
+    if (camera2_video_profiles_get(info->id, &list) != CAMERA2_OK)
+        return;
+
+    info->profiles = g_new(camera_video_profile_t, list->count);
+    for (size_t i = 0; i < list->count; i++) {
+        const camera2_video_profile_t *p = &list->profiles[i];
+
+        if (strcmp(p->mime, CAMERA2_MIME_VIDEO_AVC) || p->frame_rate <= 0)
+            continue;
+        info->profiles[info->profile_count++] = (camera_video_profile_t){ p->width, p->height, p->bit_rate, p->frame_rate };
+    }
+    camera2_video_profile_list_destroy(list);
+}
+
+static void
 log_camera(const camera_info_t *info)
 {
     g_debug("camera %s: %s, orientation %d", info->id, info->front ? "front" : "back", info->orientation);
@@ -240,6 +260,11 @@ log_camera(const camera_info_t *info)
 
     for (size_t i = 0; i < info->fps_count; i++)
         g_debug("  frame rate %d-%d", info->fps_ranges[i].min, info->fps_ranges[i].max);
+
+    for (size_t i = 0; i < info->profile_count; i++) {
+        const camera_video_profile_t *p = &info->profiles[i];
+        g_debug("  profile %dx%d, %.1f Mbit/s at %d fps", p->width, p->height, p->bit_rate / 1000000.0, p->frame_rate);
+    }
 }
 
 static void
@@ -254,6 +279,7 @@ clear_camera(gpointer data)
     }
     g_free(info->ratios);
     g_free(info->fps_ranges);
+    g_free(info->profiles);
     g_free(info->id);
 }
 
@@ -298,6 +324,7 @@ camera_parameters_load(GError **error)
             info.orientation = e.data.i32[0];
         read_sizes(&info, characteristics);
         read_fps_ranges(&info, characteristics);
+        read_profiles(&info);
         camera2_metadata_destroy(characteristics);
 
         /* A camera that cannot take photos is of no use here. */
