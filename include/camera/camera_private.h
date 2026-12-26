@@ -28,6 +28,7 @@ struct camera {
     camera2_session_output_container_t *outputs;
     camera2_session_t *session;
 
+    camera_mode_t mode;
     struct preview_stream preview;
     struct photo_stream photo;
 

@@ -13,6 +13,11 @@
 #include <gtk/gtk.h>
 #include <stdbool.h>
 
+typedef enum camera_mode {
+    CAMERA_MODE_PHOTO,
+    CAMERA_MODE_VIDEO,
+} camera_mode_t;
+
 /* A preview frame from the open camera. */
 typedef struct camera_frame camera_frame_t;
 
@@ -163,6 +168,27 @@ bool
 camera_take_photo(camera_photo_func_t func,
                   void *user_data,
                   GError **error);
+
+/**
+ * Get what the camera is set up for.
+ *
+ * @return The mode, kept across opening cameras
+ */
+camera_mode_t
+camera_get_mode(void);
+
+/**
+ * Set the camera up for photos or for video. The open camera is opened again
+ * and its preview goes on to the same function. Photos can only be taken in
+ * photo mode.
+ *
+ * @param mode The mode
+ * @param error Return location for an error, or NULL
+ * @return true on success
+ */
+bool
+camera_set_mode(camera_mode_t mode,
+                GError **error);
 
 /**
  * Read the camera parameters, open the first back camera in its largest

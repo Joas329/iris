@@ -7,6 +7,7 @@
 #include "camera/camera_private.h"
 
 static struct camera *camera;
+static camera_mode_t mode = CAMERA_MODE_PHOTO;
 
 struct camera *
 camera_get(void)
@@ -88,6 +89,7 @@ camera_open(const camera_info_t *info,
     c->photo_size = &ratio->photo_sizes[0];
     c->rotation = info->orientation;
     c->mirror = info->front;
+    c->mode = mode;
     atomic_init(&c->refs, 1);
     g_mutex_init(&c->lock);
     g_cond_init(&c->cond);
@@ -136,7 +138,7 @@ camera_start_preview(camera_frame_func_t func,
     c->frame_func = func;
     c->user_data = user_data;
 
-    if (!photo_stream_open(c, error))
+    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_open(c, error))
         return false;
 
     camera2_status_t status = camera2_session_output_container_new(&c->outputs);
@@ -145,7 +147,9 @@ camera_start_preview(camera_frame_func_t func,
         return false;
     }
 
-    if (!preview_stream_add_output(c, error) || !photo_stream_add_output(c, error))
+    if (!preview_stream_add_output(c, error))
+        return false;
+    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_add_output(c, error))
         return false;
 
     camera2_session_listener_t session_listener = {
@@ -158,7 +162,9 @@ camera_start_preview(camera_frame_func_t func,
         return false;
     }
 
-    if (!preview_stream_create_request(c, error) || !photo_stream_create_request(c, error))
+    if (!preview_stream_create_request(c, error))
+        return false;
+    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_create_request(c, error))
         return false;
 
     status = camera2_session_set_repeating_request(c->session, NULL, 1, &c->preview.request, NULL);
@@ -259,6 +265,33 @@ camera_set_photo_size(const camera_size_t *size,
     g_debug("camera %s photo size %dx%d", camera->id, size->width, size->height);
 
     return camera_start_preview(func, user_data, error);
+}
+
+camera_mode_t
+camera_get_mode(void)
+{
+    return mode;
+}
+
+bool
+camera_set_mode(camera_mode_t new_mode,
+                GError **error)
+{
+    struct camera *c = camera;
+
+    if (new_mode == mode)
+        return true;
+    mode = new_mode;
+
+    if (!c)
+        return true;
+
+    const camera_info_t *info = c->info;
+    const aspect_ratio_t *ratio = c->ratio;
+    camera_frame_func_t func = c->frame_func;
+    void *user_data = c->user_data;
+
+    return camera_open(info, ratio, error) && camera_start_preview(func, user_data, error);
 }
 
 bool

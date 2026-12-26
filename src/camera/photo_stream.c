@@ -187,6 +187,11 @@ camera_take_photo(camera_photo_func_t func,
         return false;
     }
 
+    if (c->mode != CAMERA_MODE_PHOTO) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "not in photo mode");
+        return false;
+    }
+
     if (atomic_exchange(&c->photo.taking, true)) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY, "a photo is already being taken");
         return false;
