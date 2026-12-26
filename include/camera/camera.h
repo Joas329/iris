@@ -191,6 +191,15 @@ camera_set_mode(camera_mode_t mode,
                 GError **error);
 
 /**
+ * Get the size video will be recorded at.
+ *
+ * @return One of the open ratio's video sizes, or NULL if no camera is open
+ *         in video mode
+ */
+const camera_video_size_t *
+camera_get_video_size(void);
+
+/**
  * Read the camera parameters, open the first back camera in its largest
  * aspect ratio and start its preview. Call once at startup.
  *

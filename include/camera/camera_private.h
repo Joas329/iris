@@ -10,6 +10,7 @@
 #include "camera/camera.h"
 #include "camera/photo_stream.h"
 #include "camera/preview_stream.h"
+#include "camera/video_stream.h"
 
 #include <camera2/camera2.h>
 #include <stdatomic.h>
@@ -31,6 +32,7 @@ struct camera {
     camera_mode_t mode;
     struct preview_stream preview;
     struct photo_stream photo;
+    struct video_stream video;
 
     int rotation;
     bool mirror;

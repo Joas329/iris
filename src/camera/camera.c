@@ -31,6 +31,7 @@ camera_unref(struct camera *c)
 
     preview_stream_free(c);
     photo_stream_free(c);
+    video_stream_free(c);
     camera2_manager_destroy(c->manager);
 
     g_mutex_clear(&c->lock);
@@ -138,7 +139,7 @@ camera_start_preview(camera_frame_func_t func,
     c->frame_func = func;
     c->user_data = user_data;
 
-    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_open(c, error))
+    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_open(c, error) : !video_stream_open(c, error))
         return false;
 
     camera2_status_t status = camera2_session_output_container_new(&c->outputs);
@@ -149,7 +150,7 @@ camera_start_preview(camera_frame_func_t func,
 
     if (!preview_stream_add_output(c, error))
         return false;
-    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_add_output(c, error))
+    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_add_output(c, error) : !video_stream_add_output(c, error))
         return false;
 
     camera2_session_listener_t session_listener = {
@@ -164,7 +165,7 @@ camera_start_preview(camera_frame_func_t func,
 
     if (!preview_stream_create_request(c, error))
         return false;
-    if (c->mode == CAMERA_MODE_PHOTO && !photo_stream_create_request(c, error))
+    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_create_request(c, error) : !video_stream_create_request(c, error))
         return false;
 
     status = camera2_session_set_repeating_request(c->session, NULL, 1, &c->preview.request, NULL);
@@ -294,6 +295,12 @@ camera_set_mode(camera_mode_t new_mode,
     return camera_open(info, ratio, error) && camera_start_preview(func, user_data, error);
 }
 
+const camera_video_size_t *
+camera_get_video_size(void)
+{
+    return camera && camera->mode == CAMERA_MODE_VIDEO ? camera->video.size : NULL;
+}
+
 bool
 camera_start(camera_frame_func_t func,
              void *user_data,
@@ -346,9 +353,11 @@ camera_close(void)
 
     preview_stream_stop(c);
     photo_stream_stop(c);
+    video_stream_stop(c);
 
     preview_stream_close(c);
     photo_stream_close(c);
+    video_stream_close(c);
     camera2_session_output_container_destroy(c->outputs);
 
     camera = NULL;

@@ -1,0 +1,52 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Furi Labs
+ * Copyright (C) 2026 Joaquin Philco <joaquin@furilabs.com>
+ */
+
+#ifndef VIDEO_STREAM_H
+#define VIDEO_STREAM_H
+
+#include "camera/camera_parameters.h"
+#include <camera2/camera2.h>
+#include <glib.h>
+#include <stdbool.h>
+
+struct camera;
+
+struct video_stream {
+    camera2_codec_t *codec;
+    camera2_media_format_t *format;
+    camera2_window_t *surface;
+    camera2_session_output_t *output;
+    camera2_output_target_t *target;
+    camera2_output_target_t *preview_target;
+    camera2_request_t *request;
+    const camera_video_size_t *size;
+    camera_fps_range_t fps;
+    int32_t bit_rate;
+
+};
+
+bool
+video_stream_open(struct camera *c,
+                  GError **error);
+
+bool
+video_stream_add_output(struct camera *c,
+                        GError **error);
+
+bool
+video_stream_create_request(struct camera *c,
+                            GError **error);
+
+void
+video_stream_stop(struct camera *c);
+
+void
+video_stream_close(struct camera *c);
+
+void
+video_stream_free(struct camera *c);
+
+#endif /* VIDEO_STREAM_H */
