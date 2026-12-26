@@ -7,9 +7,10 @@
 #ifndef VIDEO_STREAM_H
 #define VIDEO_STREAM_H
 
-#include "camera/camera_parameters.h"
+#include "camera/camera.h"
 #include <camera2/camera2.h>
 #include <glib.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 
 struct camera;
@@ -26,6 +27,18 @@ struct video_stream {
     camera_fps_range_t fps;
     int32_t bit_rate;
 
+    bool configured;
+    camera2_muxer_t *muxer;
+    int fd;
+    size_t track;
+    bool muxing;
+    GThread *thread;
+    atomic_bool ending;
+    atomic_bool recording;
+    camera_video_func_t func;
+    void *user_data;
+    char *path;
+    GError *error;
 };
 
 bool

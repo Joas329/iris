@@ -5,7 +5,10 @@
  */
 
 #include "camera/camera_private.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 /* What is recorded unless chosen otherwise: the common 1080p at 30 fps. */
 #define VIDEO_AREA (1920 * 1080)
@@ -16,6 +19,9 @@
 #define BITS_PER_PIXEL (20000000.0 / (1920 * 1080))
 #define MIN_BIT_RATE 2000000
 #define MAX_BIT_RATE 48000000
+
+#define DRAIN_TIMEOUT 100000
+#define END_TIMEOUT (3 * G_TIME_SPAN_SECOND)
 
 static const camera_video_size_t *
 pick_size(const aspect_ratio_t *ratio)
@@ -66,6 +72,7 @@ static int32_t
 pick_bit_rate(const camera_video_size_t *size,
               const camera_fps_range_t *fps)
 {
+    /* TBD: Move this approximation to camera2ndk */
     double rate = BITS_PER_PIXEL * size->width * size->height * fps->max / 30.0;
 
     return CLAMP((int32_t)rate, MIN_BIT_RATE, MAX_BIT_RATE);
@@ -111,6 +118,8 @@ video_stream_open(struct camera *c,
         return false;
     }
 
+    v->configured = true;
+    v->fd = -1;
     g_debug("video %dx%d, %d-%d fps, %d Mbit/s", v->size->width, v->size->height, v->fps.min, v->fps.max, v->bit_rate / 1000000);
     return true;
 }
@@ -156,10 +165,96 @@ video_stream_create_request(struct camera *c,
     return true;
 }
 
+static void
+finish(struct camera *c)
+{
+    struct video_stream *v = &c->video;
+
+    if (v->thread) {
+        g_thread_join(v->thread);
+        v->thread = NULL;
+        camera2_codec_stop(v->codec);
+        v->configured = false;
+    }
+
+    if (atomic_exchange(&v->recording, false)) {
+        g_debug("recording %s: %s", v->path, v->error ? v->error->message : "saved");
+        v->func(v->error ? NULL : v->path, v->error, v->user_data);
+    }
+
+    g_clear_error(&v->error);
+    g_clear_pointer(&v->path, g_free);
+}
+
+static gboolean
+finish_recording(gpointer data)
+{
+    struct camera *c = data;
+
+    finish(c);
+    camera_unref(c);
+    return G_SOURCE_REMOVE;
+}
+
+static gpointer
+drain(gpointer data)
+{
+    struct camera *c = data;
+    struct video_stream *v = &c->video;
+    gint64 deadline = 0;
+
+    for (;;) {
+        camera2_codec_buffer_info_t info;
+        ssize_t index = camera2_codec_dequeue_output_buffer(v->codec, &info, DRAIN_TIMEOUT);
+
+        if (index == CAMERA2_CODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            camera2_media_format_t *format = NULL;
+            if (camera2_codec_get_output_format(v->codec, &format) == CAMERA2_OK &&
+                camera2_muxer_add_track(v->muxer, format, &v->track) == CAMERA2_OK &&
+                camera2_muxer_start(v->muxer) == CAMERA2_OK)
+                v->muxing = true;
+            camera2_media_format_destroy(format);
+        } else if (index >= 0) {
+            uint8_t *buffer = camera2_codec_get_output_buffer(v->codec, index, NULL);
+
+            if (buffer && info.size > 0 && v->muxing && !(info.flags & CAMERA2_CODEC_BUFFER_FLAG_CODEC_CONFIG))
+                camera2_muxer_write_sample_data(v->muxer, v->track, buffer, &info);
+
+            camera2_codec_release_output_buffer(v->codec, index);
+            if (info.flags & CAMERA2_CODEC_BUFFER_FLAG_END_OF_STREAM)
+                break;
+        }
+
+        if (atomic_load(&v->ending)) {
+            if (!deadline)
+                deadline = g_get_monotonic_time() + END_TIMEOUT;
+            else if (g_get_monotonic_time() > deadline)
+                break;
+        }
+    }
+
+    if (!v->muxing)
+        v->error = g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "nothing was recorded");
+    else if (camera2_muxer_stop(v->muxer) != CAMERA2_OK)
+        v->error = g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "cannot finish %s", v->path);
+
+    camera2_muxer_destroy(v->muxer);
+    v->muxer = NULL;
+    close(v->fd);
+    v->fd = -1;
+
+    g_idle_add(finish_recording, c);
+    return NULL;
+}
+
 void
 video_stream_stop(struct camera *c)
 {
-    (void)c;
+    struct video_stream *v = &c->video;
+
+    if (v->thread && !atomic_exchange(&v->ending, true))
+        camera2_codec_signal_end_of_input_stream(v->codec);
+    finish(c);
 }
 
 void
@@ -171,6 +266,101 @@ video_stream_close(struct camera *c)
     camera2_output_target_destroy(v->target);
     camera2_output_target_destroy(v->preview_target);
     camera2_session_output_destroy(v->output);
+}
+
+bool
+camera_start_recording(const char *path,
+                       camera_video_func_t func,
+                       void *user_data,
+                       GError **error)
+{
+    struct camera *c = camera_get();
+    camera2_status_t status;
+
+    if (!c || !c->session) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is running");
+        return false;
+    }
+
+    if (c->mode != CAMERA_MODE_VIDEO) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "camera not in video mode");
+        return false;
+    }
+
+    struct video_stream *v = &c->video;
+    if (atomic_load(&v->recording)) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY, "a video is already being recorded");
+        return false;
+    }
+
+    v->fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (v->fd < 0) {
+        g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno), "cannot open %s: %s", path, g_strerror(errno));
+        return false;
+    }
+
+    status = camera2_muxer_new(v->fd, CAMERA2_MUXER_OUTPUT_FORMAT_MPEG_4, &v->muxer);
+
+    if (status == CAMERA2_OK)
+        status = camera2_muxer_set_orientation_hint(v->muxer, c->rotation);
+
+    if (status == CAMERA2_OK && !v->configured)
+        status = camera2_codec_configure(v->codec, v->format, NULL, CAMERA2_CODEC_CONFIGURE_FLAG_ENCODE);
+    if (status == CAMERA2_OK && !v->configured)
+        status = camera2_codec_set_input_surface(v->codec, v->surface);
+    if (status == CAMERA2_OK)
+        v->configured = true;
+    if (status == CAMERA2_OK)
+        status = camera2_codec_start(v->codec);
+
+    if (status == CAMERA2_OK)
+        status = camera2_session_set_repeating_request(c->session, NULL, 1, &v->request, NULL);
+
+    if (status != CAMERA2_OK) {
+        camera_set_error(error, "cannot start recording", status);
+        if (v->configured) {
+            camera2_codec_stop(v->codec);
+            v->configured = false;
+        }
+        camera2_muxer_destroy(v->muxer);
+        v->muxer = NULL;
+        close(v->fd);
+        v->fd = -1;
+        return false;
+    }
+
+    v->path = g_strdup(path);
+    v->func = func;
+    v->user_data = user_data;
+    v->muxing = false;
+    atomic_store(&v->ending, false);
+    atomic_store(&v->recording, true);
+
+    atomic_fetch_add(&c->refs, 1);
+    v->thread = g_thread_new("video", drain, c);
+
+    g_debug("recording %s", path);
+    return true;
+}
+
+void
+camera_stop_recording(void)
+{
+    struct camera *c = camera_get();
+
+    if (!c || !c->video.thread || atomic_exchange(&c->video.ending, true))
+        return;
+
+    camera2_session_set_repeating_request(c->session, NULL, 1, &c->preview.request, NULL);
+    camera2_codec_signal_end_of_input_stream(c->video.codec);
+}
+
+bool
+camera_is_recording(void)
+{
+    struct camera *c = camera_get();
+
+    return c && atomic_load(&c->video.recording);
 }
 
 void

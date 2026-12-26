@@ -49,6 +49,18 @@ typedef void (*camera_photo_func_t)(GBytes *jpeg,
                                     void *user_data);
 
 /**
+ * Called on the GTK main thread once a recording from
+ * camera_start_recording() is over, with its file or why it failed.
+ *
+ * @param path The video file, or NULL if the recording failed
+ * @param error Why it failed, or NULL
+ * @param user_data Data passed to camera_start_recording()
+ */
+typedef void (*camera_video_func_t)(const char *path,
+                                    const GError *error,
+                                    void *user_data);
+
+/**
  * Get a frame's image, a YUV_420_888 image that camera2_image_get_dmabuf()
  * can describe.
  *
@@ -198,6 +210,38 @@ camera_set_mode(camera_mode_t mode,
  */
 const camera_video_size_t *
 camera_get_video_size(void);
+
+/**
+ * Start recording video into a file, in video mode. The preview keeps
+ * running. func is called exactly once, when the recording is over: after
+ * camera_stop_recording(), or when the camera closes.
+ *
+ * @param path File to write, an MP4
+ * @param func Function to call when the recording is over
+ * @param user_data Data to pass to func
+ * @param error Return location for an error, or NULL
+ * @return true if recording started
+ */
+bool
+camera_start_recording(const char *path,
+                       camera_video_func_t func,
+                       void *user_data,
+                       GError **error);
+
+/**
+ * Stop recording. The file is finished in the background, then the
+ * function given to camera_start_recording() is called.
+ */
+void
+camera_stop_recording(void);
+
+/**
+ * Get whether a recording is going on.
+ *
+ * @return true from camera_start_recording() until its function is called
+ */
+bool
+camera_is_recording(void);
 
 /**
  * Read the camera parameters, open the first back camera in its largest
