@@ -15,8 +15,8 @@ static const camera_size_t common_ratios[] = {
     { 1, 1 }, { 5, 4 }, { 4, 3 }, { 3, 2 }, { 16, 9 }, { 2, 1 }, { 20, 9 }, { 21, 9 },
 };
 
-/* slowest a video size can stream and still count as video: 24 fps. */
-#define MAX_VIDEO_FRAME_DURATION (1000000000LL / 24) /* ns */
+/* The slowest a size can stream and still count as video. */
+#define MIN_VIDEO_FPS 24
 
 static GArray *cameras; /* camera_info_t */
 
@@ -86,6 +86,33 @@ add_size(camera_size_t **sizes,
     (*count)++;
 }
 
+static void
+add_video_size(aspect_ratio_t *r,
+               int32_t width,
+               int32_t height,
+               int32_t max_fps)
+{
+    for (size_t i = 0; i < r->video_count; i++)
+        if (r->video_sizes[i].width == width && r->video_sizes[i].height == height)
+            return;
+
+    r->video_sizes = g_renew(camera_video_size_t, r->video_sizes, r->video_count + 1);
+    r->video_sizes[r->video_count] = (camera_video_size_t){ width, height, max_fps };
+    r->video_count++;
+}
+
+static int
+compare_video_sizes(const void *a,
+                    const void *b)
+{
+    const camera_video_size_t *x = a;
+    const camera_video_size_t *y = b;
+    int64_t px = (int64_t)x->width * x->height;
+    int64_t py = (int64_t)y->width * y->height;
+
+    return px < py ? 1 : px > py ? -1 : 0;
+}
+
 static int
 compare_sizes(const void *a,
               const void *b)
@@ -107,9 +134,10 @@ compare_ratios(gconstpointer a,
 }
 
 static bool
-fast_enough(const camera2_metadata_t *characteristics,
-            int32_t width,
-            int32_t height)
+video_fps(const camera2_metadata_t *characteristics,
+          int32_t width,
+          int32_t height,
+          int32_t *fps)
 {
     camera2_metadata_entry_t e;
 
@@ -118,8 +146,11 @@ fast_enough(const camera2_metadata_t *characteristics,
 
     for (uint32_t i = 0; i + 3 < e.count; i += 4) {
         const int64_t *d = &e.data.i64[i];
-        if (d[0] == CAMERA2_IMAGE_FORMAT_PRIVATE && d[1] == width && d[2] == height)
-            return d[3] <= MAX_VIDEO_FRAME_DURATION;
+        if (d[0] != CAMERA2_IMAGE_FORMAT_PRIVATE || d[1] != width || d[2] != height)
+            continue;
+
+        *fps = d[3] > 0 ? (int32_t)(1000000000LL / d[3]) : 0;
+        return !*fps || *fps >= MIN_VIDEO_FPS;
     }
     return false;
 }
@@ -146,7 +177,8 @@ read_sizes(camera_info_t *info,
                 continue;
 
             bool preview = c[0] == CAMERA2_IMAGE_FORMAT_YUV_420_888;
-            bool video = c[0] == CAMERA2_IMAGE_FORMAT_PRIVATE && fast_enough(characteristics, c[1], c[2]);
+            int32_t fps = 0;
+            bool video = c[0] == CAMERA2_IMAGE_FORMAT_PRIVATE && video_fps(characteristics, c[1], c[2], &fps);
             if (!preview && !video)
                 continue;
 
@@ -158,7 +190,7 @@ read_sizes(camera_info_t *info,
                 if (preview)
                     add_size(&r->preview_sizes, &r->preview_count, c[1], c[2]);
                 else
-                    add_size(&r->video_sizes, &r->video_count, c[1], c[2]);
+                    add_video_size(r, c[1], c[2], fps);
             }
         }
     }
@@ -167,7 +199,7 @@ read_sizes(camera_info_t *info,
         aspect_ratio_t *r = &g_array_index(ratios, aspect_ratio_t, i);
         qsort(r->photo_sizes, r->photo_count, sizeof(camera_size_t), compare_sizes);
         qsort(r->preview_sizes, r->preview_count, sizeof(camera_size_t), compare_sizes);
-        qsort(r->video_sizes, r->video_count, sizeof(camera_size_t), compare_sizes);
+        qsort(r->video_sizes, r->video_count, sizeof(camera_video_size_t), compare_video_sizes);
     }
     g_array_sort(ratios, compare_ratios);
 
@@ -200,7 +232,10 @@ log_camera(const camera_info_t *info)
         g_debug("  %d:%d  photo up to %dx%d (%zu sizes), preview %zu sizes, video %zu sizes", r->width, r->height,
                 r->photo_sizes[0].width, r->photo_sizes[0].height, r->photo_count, r->preview_count, r->video_count);
         for (size_t j = 0; j < r->video_count; j++)
-            g_debug("    video %dx%d", r->video_sizes[j].width, r->video_sizes[j].height);
+            if (r->video_sizes[j].max_fps)
+                g_debug("    video %dx%d up to %d fps", r->video_sizes[j].width, r->video_sizes[j].height, r->video_sizes[j].max_fps);
+            else
+                g_debug("    video %dx%d, frame rate not given", r->video_sizes[j].width, r->video_sizes[j].height);
     }
 
     for (size_t i = 0; i < info->fps_count; i++)

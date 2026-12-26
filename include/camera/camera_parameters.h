@@ -17,6 +17,12 @@ typedef struct camera_size {
     int32_t height;
 } camera_size_t;
 
+typedef struct camera_video_size {
+    int32_t width;
+    int32_t height;
+    int32_t max_fps;
+} camera_video_size_t;
+
 typedef struct camera_fps_range {
     int32_t min;
     int32_t max;
@@ -30,7 +36,7 @@ typedef struct aspect_ratio {
     size_t preview_count;
     camera_size_t *preview_sizes;
     size_t video_count;
-    camera_size_t *video_sizes;
+    camera_video_size_t *video_sizes;
 } aspect_ratio_t;
 
 typedef struct camera_info {
