@@ -15,6 +15,7 @@
         <property name="width-request">140</property>
         <property name="homogeneous">true</property>
         <property name="halign">center</property>
+        <property name="sensitive" bind-source="shutter" bind-property="recording" bind-flags="sync-create|invert-boolean"/>
         <signal name="notify::active-name" handler="on_mode_changed"/>
         <style>
           <class name="round"/>
@@ -39,7 +40,7 @@
       <object class="GtkCenterBox">
         <property name="hexpand">true</property>
         <property name="center-widget">
-          <object class="Shutter"/>
+          <object class="Shutter" id="shutter"/>
         </property>
         <property name="end-widget">
           <object class="GtkButton">
@@ -47,6 +48,7 @@
             <property name="width-request">52</property>
             <property name="height-request">52</property>
             <property name="margin-end">45</property>
+            <property name="sensitive" bind-source="shutter" bind-property="recording" bind-flags="sync-create|invert-boolean"/>
             <property name="icon-name">media-playlist-repeat-symbolic</property>
             <property name="tooltip-text">Switch camera</property>
             <signal name="clicked" handler="on_flip_clicked"/>

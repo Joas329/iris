@@ -14,6 +14,7 @@
 struct bottom_bar {
     GtkBox parent_instance;
     AdwToggleGroup *mode_group;
+    GtkWidget *shutter;
 };
 
 typedef struct {
@@ -51,6 +52,7 @@ on_mode_changed(AdwToggleGroup *group,
         g_error_free(error);
         show_mode(self);
     }
+    gtk_widget_queue_draw(self->shutter);
 }
 
 static void
@@ -86,6 +88,7 @@ bottom_bar_class_init(BottomBarClass *klass)
 
     gtk_widget_class_set_template_from_resource(widget_class, "/io/furios/Iris/bottom_menu_bar/bottom_bar.ui");
     gtk_widget_class_bind_template_child(widget_class, BottomBar, mode_group);
+    gtk_widget_class_bind_template_child(widget_class, BottomBar, shutter);
     gtk_widget_class_bind_template_callback(widget_class, on_mode_changed);
     gtk_widget_class_bind_template_callback(widget_class, on_flip_clicked);
 }

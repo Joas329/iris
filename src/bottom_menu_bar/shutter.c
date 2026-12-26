@@ -12,9 +12,18 @@
 struct shutter {
     GtkWidget parent_instance;
     AdwAnimation *animation;
-    double progress; /* 0 at rest, 1 pressed */
+    double progress; /* 0 at rest, 1 pressed or recording */
     bool busy;
+    bool recording;
 };
+
+enum {
+    PROP_0,
+    PROP_RECORDING,
+    N_PROPS,
+};
+
+static GParamSpec *props[N_PROPS];
 
 typedef struct {
     GtkWidgetClass parent_class;
@@ -38,6 +47,41 @@ append_circle(GtkSnapshot *snapshot,
 }
 
 static void
+append_rounded_square(GtkSnapshot *snapshot,
+                      float x,
+                      float y,
+                      float half,
+                      float corner,
+                      const GdkRGBA *color)
+{
+    GskRoundedRect square;
+
+    gsk_rounded_rect_init_from_rect(&square, &GRAPHENE_RECT_INIT(x - half, y - half, 2 * half, 2 * half), corner);
+    gtk_snapshot_push_rounded_clip(snapshot, &square);
+    gtk_snapshot_append_color(snapshot, color, &square.bounds);
+    gtk_snapshot_pop(snapshot);
+}
+
+/* A red disc that turns into a rounded square while recording. */
+static void
+snapshot_video(Shutter *self,
+               GtkSnapshot *snapshot,
+               float width,
+               float height,
+               float radius)
+{
+    double t = self->progress;
+    float half = radius * (0.80 + (0.45 - 0.80) * t);
+    float corner = half * (1.0 + (0.30 - 1.0) * t);
+
+    GdkRGBA black = { 0, 0, 0, 0.65 };
+    GdkRGBA red = { 0.89, 0.11, 0.14, 1 };
+
+    append_circle(snapshot, width / 2, height / 2, radius, &black);
+    append_rounded_square(snapshot, width / 2, height / 2, half, corner, &red);
+}
+
+static void
 shutter_snapshot(GtkWidget *widget,
                  GtkSnapshot *snapshot)
 {
@@ -46,6 +90,11 @@ shutter_snapshot(GtkWidget *widget,
     float height = gtk_widget_get_height(widget);
     float radius = MIN(width, height) / 2;
     double t = self->progress;
+
+    if (camera_get_mode() == CAMERA_MODE_VIDEO) {
+        snapshot_video(self, snapshot, width, height, radius);
+        return;
+    }
 
     float inner = radius * (0.90 + (0.65 - 0.90) * t);
     float shade = 1.0 + (0.6 - 1.0) * t;
@@ -153,6 +202,79 @@ on_photo(GBytes *jpeg,
 }
 
 static void
+set_recording(Shutter *self,
+              bool recording)
+{
+    self->recording = recording;
+    g_object_notify_by_pspec(G_OBJECT(self), props[PROP_RECORDING]);
+
+    if (recording)
+        animate_to(self, 1);
+    else
+        animate_to(self, 0);
+}
+
+static void
+on_video(const char *path,
+         const GError *error,
+         void *user_data)
+{
+    Shutter *self = user_data;
+
+    set_recording(self, false);
+
+    if (path)
+        g_debug("video saved to %s", path);
+    else
+        g_warning("%s", error->message);
+
+    g_object_unref(self);
+}
+
+static char *
+video_path(void)
+{
+    const char *videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
+    g_autofree char *folder = g_build_filename(videos ? videos : g_get_home_dir(), "Iris", NULL);
+
+    if (g_mkdir_with_parents(folder, 0755) != 0) {
+        g_warning("cannot create %s", folder);
+        return NULL;
+    }
+
+    g_autoptr(GDateTime) now = g_date_time_new_now_local();
+    g_autofree char *stamp = g_date_time_format(now, "%Y%m%d_%H%M%S");
+    g_autofree char *name = g_strdup_printf("VID_%s.mp4", stamp);
+    return g_build_filename(folder, name, NULL);
+}
+
+/* The first press starts recording, the next one stops it; the file is
+ * finished in the background and on_video() comes after. */
+static void
+toggle_recording(Shutter *self)
+{
+    GError *error = NULL;
+
+    if (self->recording) {
+        camera_stop_recording();
+        return;
+    }
+
+    g_autofree char *path = video_path();
+    if (!path)
+        return;
+
+    if (!camera_start_recording(path, on_video, g_object_ref(self), &error)) {
+        g_warning("%s", error->message);
+        g_error_free(error);
+        g_object_unref(self);
+        return;
+    }
+
+    set_recording(self, true);
+}
+
+static void
 on_pressed(GtkGestureClick *gesture,
            int n_press,
            double x,
@@ -161,6 +283,11 @@ on_pressed(GtkGestureClick *gesture,
 {
     (void)gesture, (void)n_press, (void)x, (void)y;
     GError *error = NULL;
+
+    if (camera_get_mode() == CAMERA_MODE_VIDEO) {
+        toggle_recording(self);
+        return;
+    }
 
     if (self->busy)
         return;
@@ -179,6 +306,23 @@ on_pressed(GtkGestureClick *gesture,
 }
 
 static void
+shutter_get_property(GObject *object,
+                     guint id,
+                     GValue *value,
+                     GParamSpec *pspec)
+{
+    Shutter *self = SHUTTER(object);
+
+    switch (id) {
+    case PROP_RECORDING:
+        g_value_set_boolean(value, self->recording);
+        break;
+    default:
+        G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, pspec);
+    }
+}
+
+static void
 shutter_dispose(GObject *object)
 {
     Shutter *self = SHUTTER(object);
@@ -193,9 +337,13 @@ shutter_class_init(ShutterClass *klass)
     GObjectClass *object_class = G_OBJECT_CLASS(klass);
     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
 
+    object_class->get_property = shutter_get_property;
     object_class->dispose = shutter_dispose;
     widget_class->snapshot = shutter_snapshot;
     widget_class->measure = shutter_measure;
+
+    props[PROP_RECORDING] = g_param_spec_boolean("recording", NULL, NULL, false, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+    g_object_class_install_properties(object_class, N_PROPS, props);
 
     gtk_widget_class_set_accessible_role(widget_class, GTK_ACCESSIBLE_ROLE_BUTTON);
 }
