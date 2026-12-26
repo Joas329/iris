@@ -6,9 +6,35 @@
 -->
 <interface>
   <template class="BottomBar" parent="GtkBox">
-    <property name="orientation">horizontal</property>
+    <property name="orientation">vertical</property>
     <property name="valign">end</property>
+    <property name="spacing">16</property>
     <property name="margin-bottom">24</property>
+    <child>
+      <object class="AdwToggleGroup" id="mode_group">
+        <property name="width-request">140</property>
+        <property name="homogeneous">true</property>
+        <property name="halign">center</property>
+        <signal name="notify::active-name" handler="on_mode_changed"/>
+        <style>
+          <class name="round"/>
+        </style>
+        <child>
+          <object class="AdwToggle">
+            <property name="name">photo</property>
+            <property name="icon-name">camera-photo-symbolic</property>
+            <property name="tooltip">Photo</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwToggle">
+            <property name="name">video</property>
+            <property name="icon-name">camera-video-symbolic</property>
+            <property name="tooltip">Video</property>
+          </object>
+        </child>
+      </object>
+    </child>
     <child>
       <object class="GtkCenterBox">
         <property name="hexpand">true</property>
