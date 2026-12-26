@@ -5,6 +5,7 @@
  */
 
 #include "camera/camera_private.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -15,8 +16,7 @@
 #define VIDEO_FPS 30
 #define KEY_FRAME_INTERVAL 1 /* seconds */
 
-/* Bit rate per pixel of a 30 fps frame, from 20 Mbit/s at 1080p. */
-#define BITS_PER_PIXEL (20000000.0 / (1920 * 1080))
+#define BITS_PER_PIXEL (20000000.0 / (1920 * 1080 * 30))
 #define MIN_BIT_RATE 2000000
 #define MAX_BIT_RATE 48000000
 
@@ -68,14 +68,54 @@ pick_fps(const camera_info_t *info,
     return (camera_fps_range_t){cap,cap};
 }
 
+static const camera_video_profile_t *
+pick_profile(const camera_info_t *info,
+             const camera_video_size_t *size)
+{
+    const camera_video_profile_t *profile = NULL;
+    int64_t area = (int64_t)size->width * size->height;
+    int64_t best = -1;
+
+    for (size_t i = 0; i < info->profile_count; i++) {
+        const camera_video_profile_t *p = &info->profiles[i];
+        int64_t diff = llabs((int64_t)p->width * p->height - area);
+        if (best < 0 || diff < best) {
+            best = diff;
+            profile = p;
+        }
+    }
+    return profile;
+}
+
 static int32_t
-pick_bit_rate(const camera_video_size_t *size,
+highest_bit_rate(const camera_info_t *info)
+{
+    int32_t rate = 0;
+
+    for (size_t i = 0; i < info->profile_count; i++) {
+        if (info->profiles[i].bit_rate > rate)
+            rate = info->profiles[i].bit_rate;
+    }
+    return rate;
+}
+
+static int32_t
+pick_bit_rate(const camera_info_t *info,
+              const camera_video_size_t *size,
               const camera_fps_range_t *fps)
 {
-    /* TBD: Move this approximation to camera2ndk */
-    double rate = BITS_PER_PIXEL * size->width * size->height * fps->max / 30.0;
+    const camera_video_profile_t *profile = pick_profile(info, size);
+    double bits_per_pixel = BITS_PER_PIXEL;
+    int32_t max = MAX_BIT_RATE;
+    double rate;
 
-    return CLAMP((int32_t)rate, MIN_BIT_RATE, MAX_BIT_RATE);
+    if (profile) {
+        bits_per_pixel = (double)profile->bit_rate / ((double)profile->width * profile->height * profile->frame_rate);
+        max = highest_bit_rate(info);
+    }
+
+    rate = bits_per_pixel * size->width * size->height * fps->max;
+    return CLAMP((int32_t)rate, MIN_BIT_RATE, max);
 }
 
 bool
@@ -91,7 +131,7 @@ video_stream_open(struct camera *c,
         return false;
     }
     v->fps = pick_fps(c->info, v->size);
-    v->bit_rate = pick_bit_rate(v->size, &v->fps);
+    v->bit_rate = pick_bit_rate(c->info, v->size, &v->fps);
 
     status = camera2_media_format_new(&v->format);
     if (status != CAMERA2_OK) {
