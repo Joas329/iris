@@ -17,6 +17,11 @@ typedef struct camera_size {
     int32_t height;
 } camera_size_t;
 
+typedef struct camera_fps_range {
+    int32_t min;
+    int32_t max;
+} camera_fps_range_t;
+
 typedef struct aspect_ratio {
     int32_t width;
     int32_t height;
@@ -24,6 +29,8 @@ typedef struct aspect_ratio {
     camera_size_t *photo_sizes;
     size_t preview_count;
     camera_size_t *preview_sizes;
+    size_t video_count;
+    camera_size_t *video_sizes;
 } aspect_ratio_t;
 
 typedef struct camera_info {
@@ -32,11 +39,15 @@ typedef struct camera_info {
     int32_t orientation;
     size_t ratio_count;
     aspect_ratio_t *ratios;
+    size_t fps_count;
+    camera_fps_range_t *fps_ranges;
 } camera_info_t;
 
 /**
- * Read every camera's characteristics and sort their photo and preview
- * sizes by aspect ratio. Call once at startup.
+ * Read every camera's characteristics: its photo, preview and video sizes
+ * sorted by aspect ratio, and the frame rates it can run at. Video sizes are
+ * the ones the camera streams at 24 fps or more; whether the encoder takes
+ * one is only known when recording starts. Call once at startup.
  *
  * @param error Return location for an error, or NULL
  * @return true on success
