@@ -36,6 +36,8 @@ struct camera {
 
     int rotation;
     bool mirror;
+    bool has_photo;
+    bool has_video;
 
     atomic_bool stopping;
 

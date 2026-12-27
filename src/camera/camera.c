@@ -124,12 +124,51 @@ fail:
     return false;
 }
 
+static bool
+create_session(struct camera *c,
+               bool photo,
+               bool video,
+               GError **error)
+{
+    camera2_session_listener_t session_listener = {
+        .user_data = c,
+        .on_closed = on_session_closed,
+    };
+
+    camera2_session_output_container_destroy(c->outputs);
+    c->outputs = NULL;
+
+    camera2_status_t status = camera2_session_output_container_new(&c->outputs);
+    if (status == CAMERA2_OK)
+        status = camera2_session_output_container_add(c->outputs, c->preview.output);
+    if (status == CAMERA2_OK && photo)
+        status = camera2_session_output_container_add(c->outputs, c->photo.output);
+    if (status == CAMERA2_OK && video)
+        status = camera2_session_output_container_add(c->outputs, c->video.output);
+    if (status != CAMERA2_OK) {
+        camera_set_error(error, "cannot set up the outputs", status);
+        return false;
+    }
+
+    status = camera2_device_create_capture_session(c->device, c->outputs, &session_listener, &c->session);
+    if (status != CAMERA2_OK) {
+        camera_set_error(error, "cannot create the capture session", status);
+        return false;
+    }
+
+    c->has_photo = photo;
+    c->has_video = video;
+    return true;
+}
+
 bool
 camera_start_preview(camera_frame_func_t func,
                      void *user_data,
                      GError **error)
 {
     struct camera *c = camera;
+    GError *video_error = NULL;
+    bool video;
 
     if (!c) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "no camera is open");
@@ -139,8 +178,18 @@ camera_start_preview(camera_frame_func_t func,
     c->frame_func = func;
     c->user_data = user_data;
 
-    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_open(c, error) : !video_stream_open(c, error))
+    if (!photo_stream_open(c, error))
         return false;
+
+    video = video_stream_open(c, &video_error);
+    if (!video && c->mode == CAMERA_MODE_VIDEO) {
+        g_propagate_error(error, video_error);
+        return false;
+    }
+    if (!video) {
+        g_debug("no video in this session: %s", video_error->message);
+        g_clear_error(&video_error);
+    }
 
     camera2_status_t status = camera2_session_output_container_new(&c->outputs);
     if (status != CAMERA2_OK) {
@@ -150,22 +199,23 @@ camera_start_preview(camera_frame_func_t func,
 
     if (!preview_stream_add_output(c, error))
         return false;
-    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_add_output(c, error) : !video_stream_add_output(c, error))
+    if (!photo_stream_add_output(c, error))
+        return false;
+    if (video && !video_stream_add_output(c, error))
         return false;
 
-    camera2_session_listener_t session_listener = {
-        .user_data = c,
-        .on_closed = on_session_closed,
-    };
-    status = camera2_device_create_capture_session(c->device, c->outputs, &session_listener, &c->session);
-    if (status != CAMERA2_OK) {
-        camera_set_error(error, "cannot create the capture session", status);
-        return false;
+    if (!video || !create_session(c, true, true, NULL)) {
+        if (video)
+            g_debug("camera %s cannot stream photos and video at once", c->id);
+        if (!create_session(c, c->mode == CAMERA_MODE_PHOTO, c->mode == CAMERA_MODE_VIDEO, error))
+            return false;
     }
 
     if (!preview_stream_create_request(c, error))
         return false;
-    if (c->mode == CAMERA_MODE_PHOTO ? !photo_stream_create_request(c, error) : !video_stream_create_request(c, error))
+    if (c->has_photo && !photo_stream_create_request(c, error))
+        return false;
+    if (c->has_video && !video_stream_create_request(c, error))
         return false;
 
     status = camera2_session_set_repeating_request(c->session, NULL, 1, &c->preview.request, NULL);
@@ -174,6 +224,7 @@ camera_start_preview(camera_frame_func_t func,
         return false;
     }
 
+    g_debug("camera %s session: photos %d, video %d", c->id, c->has_photo, c->has_video);
     return true;
 }
 
@@ -282,10 +333,21 @@ camera_set_mode(camera_mode_t new_mode,
 
     if (new_mode == mode)
         return true;
+
+    if (c && atomic_load(&c->video.recording)) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY, "a video is being recorded");
+        return false;
+    }
+
     mode = new_mode;
 
     if (!c)
         return true;
+
+    if ((mode == CAMERA_MODE_PHOTO && c->has_photo) || (mode == CAMERA_MODE_VIDEO && c->has_video)) {
+        c->mode = mode;
+        return true;
+    }
 
     const camera_info_t *info = c->info;
     const aspect_ratio_t *ratio = c->ratio;
