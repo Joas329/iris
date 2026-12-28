@@ -7,6 +7,7 @@
 #ifndef VIDEO_STREAM_H
 #define VIDEO_STREAM_H
 
+#include "camera/audio_stream.h"
 #include "camera/camera.h"
 #include <camera2/camera2.h>
 #include <glib.h>
@@ -31,7 +32,14 @@ struct video_stream {
     camera2_muxer_t *muxer;
     int fd;
     size_t track;
+    bool has_track;
     bool muxing;
+    bool ended;
+    GQueue held;
+    bool clock_known;
+    int64_t audio_offset;
+    struct audio_stream audio;
+    bool sound;
     GThread *thread;
     atomic_bool ending;
     atomic_bool recording;

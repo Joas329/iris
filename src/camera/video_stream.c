@@ -7,6 +7,8 @@
 #include "camera/camera_private.h"
 
 #include <errno.h>
+#include <string.h>
+#include <time.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,8 +22,9 @@
 #define MIN_BIT_RATE 2000000
 #define MAX_BIT_RATE 48000000
 
-#define DRAIN_TIMEOUT 100000
+#define DRAIN_TIMEOUT 10000
 #define END_TIMEOUT (3 * G_TIME_SPAN_SECOND)
+#define HOLD_LIMIT 150
 
 static const camera_video_size_t *
 pick_size(const aspect_ratio_t *ratio)
@@ -215,6 +218,8 @@ finish(struct camera *c)
         v->thread = NULL;
         camera2_codec_stop(v->codec);
         v->configured = false;
+        audio_stream_finish(&v->audio);
+        v->sound = false;
     }
 
     if (atomic_exchange(&v->recording, false)) {
@@ -236,6 +241,155 @@ finish_recording(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+struct held {
+    bool audio;
+    GBytes *data;
+    camera2_codec_buffer_info_t info;
+};
+
+static void
+write_sample(struct video_stream *v,
+             bool audio,
+             const uint8_t *data,
+             const camera2_codec_buffer_info_t *info)
+{
+    camera2_codec_buffer_info_t shifted = *info;
+    size_t track = v->track;
+
+    if (!v->muxing) {
+        struct held *held = g_new(struct held, 1);
+        held->audio = audio;
+        held->data = g_bytes_new(data + info->offset, info->size);
+        held->info = *info;
+        held->info.offset = 0;
+        g_queue_push_tail(&v->held, held);
+        return;
+    }
+
+    if (audio) {
+        track = v->audio.track;
+        shifted.presentation_time_us += v->audio_offset;
+    }
+    camera2_muxer_write_sample_data(v->muxer, track, data, &shifted);
+}
+
+static void
+free_held(gpointer data)
+{
+    struct held *held = data;
+
+    g_bytes_unref(held->data);
+    g_free(held);
+}
+
+static void
+try_start(struct video_stream *v)
+{
+    struct held *held;
+
+    if (v->muxing || !v->has_track || !v->clock_known)
+        return;
+    if (v->sound && !v->audio.has_track && g_queue_get_length(&v->held) > HOLD_LIMIT) {
+        g_warning("the sound did not start, recording without it");
+        v->audio.ended = true;
+    }
+    if (v->sound && !v->audio.has_track && !v->audio.ended)
+        return;
+
+    if (camera2_muxer_start(v->muxer) != CAMERA2_OK)
+        return;
+    v->muxing = true;
+
+    while ((held = g_queue_pop_head(&v->held))) {
+        if (!held->audio || v->audio.has_track)
+            write_sample(v, held->audio, g_bytes_get_data(held->data, NULL), &held->info);
+        free_held(held);
+    }
+}
+
+static int64_t
+clock_us(clockid_t id)
+{
+    struct timespec now;
+
+    clock_gettime(id, &now);
+    return (int64_t)now.tv_sec * G_USEC_PER_SEC + now.tv_nsec / 1000;
+}
+
+static void
+find_clock(struct video_stream *v,
+           int64_t pts)
+{
+    int64_t monotonic = clock_us(CLOCK_MONOTONIC);
+    int64_t boottime = clock_us(CLOCK_BOOTTIME);
+
+    v->audio_offset = 0;
+    if (llabs(pts - boottime) < llabs(pts - monotonic))
+        v->audio_offset = boottime - monotonic;
+
+    v->clock_known = true;
+    g_debug("first frame at %" G_GINT64_FORMAT " us, monotonic %" G_GINT64_FORMAT ", boottime %" G_GINT64_FORMAT, pts, monotonic, boottime);
+}
+
+static void
+add_track(struct video_stream *v,
+          camera2_codec_t *codec,
+          size_t *track,
+          bool *has_track)
+{
+    camera2_media_format_t *format = NULL;
+
+    if (camera2_codec_get_output_format(codec, &format) == CAMERA2_OK &&
+        camera2_muxer_add_track(v->muxer, format, track) == CAMERA2_OK)
+        *has_track = true;
+    camera2_media_format_destroy(format);
+    try_start(v);
+}
+
+enum taken {
+    TAKEN_NONE,
+    TAKEN_BUFFER,
+    TAKEN_LAST,
+};
+
+static enum taken
+take(struct video_stream *v,
+     bool audio,
+     int64_t timeout)
+{
+    camera2_codec_t *codec = v->codec;
+    camera2_codec_buffer_info_t info;
+
+    if (audio)
+        codec = v->audio.codec;
+
+    ssize_t index = camera2_codec_dequeue_output_buffer(codec, &info, timeout);
+
+    if (index == CAMERA2_CODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+        if (audio)
+            add_track(v, codec, &v->audio.track, &v->audio.has_track);
+        else
+            add_track(v, codec, &v->track, &v->has_track);
+        return TAKEN_BUFFER;
+    }
+    if (index < 0)
+        return TAKEN_NONE;
+
+    uint8_t *buffer = camera2_codec_get_output_buffer(codec, index, NULL);
+
+    if (buffer && info.size > 0 && !(info.flags & CAMERA2_CODEC_BUFFER_FLAG_CODEC_CONFIG)) {
+        if (!audio && !v->clock_known)
+            find_clock(v, info.presentation_time_us);
+        write_sample(v, audio, buffer, &info);
+        try_start(v);
+    }
+
+    camera2_codec_release_output_buffer(codec, index);
+    if (info.flags & CAMERA2_CODEC_BUFFER_FLAG_END_OF_STREAM)
+        return TAKEN_LAST;
+    return TAKEN_BUFFER;
+}
+
 static gpointer
 drain(gpointer data)
 {
@@ -244,26 +398,25 @@ drain(gpointer data)
     gint64 deadline = 0;
 
     for (;;) {
-        camera2_codec_buffer_info_t info;
-        ssize_t index = camera2_codec_dequeue_output_buffer(v->codec, &info, DRAIN_TIMEOUT);
+        int64_t audio_timeout = 0;
 
-        if (index == CAMERA2_CODEC_INFO_OUTPUT_FORMAT_CHANGED) {
-            camera2_media_format_t *format = NULL;
-            if (camera2_codec_get_output_format(v->codec, &format) == CAMERA2_OK &&
-                camera2_muxer_add_track(v->muxer, format, &v->track) == CAMERA2_OK &&
-                camera2_muxer_start(v->muxer) == CAMERA2_OK)
-                v->muxing = true;
-            camera2_media_format_destroy(format);
-        } else if (index >= 0) {
-            uint8_t *buffer = camera2_codec_get_output_buffer(v->codec, index, NULL);
+        if (!v->ended && take(v, false, DRAIN_TIMEOUT) == TAKEN_LAST)
+            v->ended = true;
+        if (v->ended)
+            audio_timeout = DRAIN_TIMEOUT;
 
-            if (buffer && info.size > 0 && v->muxing && !(info.flags & CAMERA2_CODEC_BUFFER_FLAG_CODEC_CONFIG))
-                camera2_muxer_write_sample_data(v->muxer, v->track, buffer, &info);
-
-            camera2_codec_release_output_buffer(v->codec, index);
-            if (info.flags & CAMERA2_CODEC_BUFFER_FLAG_END_OF_STREAM)
+        while (v->sound && !v->audio.ended) {
+            enum taken taken = take(v, true, audio_timeout);
+            if (taken == TAKEN_NONE)
                 break;
+            if (taken == TAKEN_LAST) {
+                v->audio.ended = true;
+                try_start(v);
+            }
         }
+
+        if (v->ended && (!v->sound || v->audio.ended))
+            break;
 
         if (atomic_load(&v->ending)) {
             if (!deadline)
@@ -278,6 +431,7 @@ drain(gpointer data)
     else if (camera2_muxer_stop(v->muxer) != CAMERA2_OK)
         v->error = g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "cannot finish %s", v->path);
 
+    g_queue_clear_full(&v->held, free_held);
     camera2_muxer_destroy(v->muxer);
     v->muxer = NULL;
     close(v->fd);
@@ -292,8 +446,10 @@ video_stream_stop(struct camera *c)
 {
     struct video_stream *v = &c->video;
 
-    if (v->thread && !atomic_exchange(&v->ending, true))
+    if (v->thread && !atomic_exchange(&v->ending, true)) {
         camera2_codec_signal_end_of_input_stream(v->codec);
+        audio_stream_stop(&v->audio);
+    }
     finish(c);
 }
 
@@ -369,10 +525,22 @@ camera_start_recording(const char *path,
         return false;
     }
 
+    GError *audio_error = NULL;
+    v->sound = audio_stream_start(&v->audio, &audio_error);
+    if (!v->sound) {
+        g_warning("recording without sound: %s", audio_error->message);
+        g_error_free(audio_error);
+    }
+
     v->path = g_strdup(path);
     v->func = func;
     v->user_data = user_data;
+    v->has_track = false;
     v->muxing = false;
+    v->ended = false;
+    v->clock_known = false;
+    v->audio_offset = 0;
+    g_queue_init(&v->held);
     atomic_store(&v->ending, false);
     atomic_store(&v->recording, true);
 
@@ -393,6 +561,7 @@ camera_stop_recording(void)
 
     camera2_session_set_repeating_request(c->session, NULL, 1, &c->preview.request, NULL);
     camera2_codec_signal_end_of_input_stream(c->video.codec);
+    audio_stream_stop(&c->video.audio);
 }
 
 bool
